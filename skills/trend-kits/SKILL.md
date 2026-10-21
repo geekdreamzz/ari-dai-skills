@@ -135,6 +135,17 @@ When the story IS a sound (a voice comparison, a soundbite, a misread number), t
   vertical cut is built from the render timeline and carries no inserts.
 - A page of every recording (players + measured table) goes live on prod; `KIT_EXTRA_HTML=<file>` adds its link under the kit lede.
 
+## Local voices, owned personas, one-command ship (owner 2026-10-21)
+"platform users get eleven labs but us local dev can use our own local compute ... create new ai personas and make it easy to run
+locally and upload to prod the final media kit itself once it's composed." Full how-to: dataspheres-ai `scripts/local-voice/README.md`.
+- Personas with OWNED voices live in `config/local-personas.json` (faces: FLUX 3 Klein via the gateway; voices: Qwen3-TTS
+  VoiceDesign reference clips, read by Chatterbox). Voice ids are `local:<slug>`; `npm run local-voice:start` before voicing.
+- A script uses them with `"voices": {"host": "local:<slug>", ...}` and `"cast": {"host": "<slug>", ...}`.
+- `LOCAL_VOICE_ENGINE=kokoro` = fast drafts with each persona's Kokoro voice; the final render uses Chatterbox.
+- Compose everything locally, then `run.mjs ship <uri> <devDeckId> <renderJobId>`: deck, pages, the dev kit job (refused when it
+  comes back thin), the Short swap, the carousel and the kit page, all to prod. `run.mjs post` stays the owner's go.
+- New personas' names go to the owner before they are seated on prod (`scripts/local-voice/seat-personas.mjs`).
+
 ## What never happens
 - No verdict written without looking. No publish while a required verdict is missing or failed. No vendor or model names in copy.
 - No dev or localhost link in anything published. No sensitive-class story auto-published. No post from any account but Faceless.
