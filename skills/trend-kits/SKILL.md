@@ -123,6 +123,18 @@ pictures, slides, video, short, carousel and kit (plus embeds when `$WORK/embeds
   beat carries `section: what | so-what | now-what`; plates show the plain label. No unexplained term (COLA, Part B, trust fund);
   at most eight spoken figures. The renderer refuses on any miss.
 
+## Let the viewer hear it (owner 2026-10-21, TTS bake-off)
+When the story IS a sound (a voice comparison, a soundbite, a misread number), the viewer must hear the real recording, unaltered:
+- **Short**: a `short-script.json` line with `clip` (wav path), `speakerName`, `words` (Whisper word timings) plays that file instead of
+  a voiced line; `short-voice.ts` gain-matches it to the voiced lines (plain gain + peak limiter, no compression). Put it on the
+  `listen` template (name, free/paid tag, the clip's real waveform `peaks` with a synced playhead, facts); the chip names the voice heard.
+- **Long video**: the worker re-times and compresses every voiced turn, so a sample never rides inside the narration. End the slide on
+  a line that introduces it ("Here's Kokoro reading the same line."), render, then `node scripts/ide-driver/listen-inserts.mjs
+  inserts.json` splices each sample as its own segment at that slide's cut (SRT/VTT shifted, clip cues added). Copy the result over
+  the render's .mp4/.srt/.vtt (back up the originals), rebuild the .mp3, set the job's durations, THEN run the kit job. The full
+  vertical cut is built from the render timeline and carries no inserts.
+- A page of every recording (players + measured table) goes live on prod; `KIT_EXTRA_HTML=<file>` adds its link under the kit lede.
+
 ## What never happens
 - No verdict written without looking. No publish while a required verdict is missing or failed. No vendor or model names in copy.
 - No dev or localhost link in anything published. No sensitive-class story auto-published. No post from any account but Faceless.
