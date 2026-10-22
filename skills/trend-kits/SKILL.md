@@ -102,6 +102,14 @@ video, YouTube Short. If the owner changes the Short, re-swap it and re-run the 
 (salaries, injuries, line, last week): `"recipe": "dfs-showdown"` in short-beats.json and a beat on the `lineup` template
 (1 CPT + 5 FLEX with DraftKings salaries, total under $50,000, both teams), spoken by name. portrait-short.ts refuses without it.
 
+**Long video: draw them in, keep screen and voice together, drop the mic (GOV-058/059, owner 2026-10-22 on the BioWare kit:
+"the flow and the on screen content vs narrative were way off and I didn't feel drawn into the video"; "it needs to feel more like
+a mic drop moment before you move onto a CTA").** Arc: tight welcome whose last line is the story -> the loss/stakes on screen ->
+who (one card) -> the question as its own statement slide -> follow the money -> the climax chart -> the other side -> the MIC DROP
+(a statement slide marked `"micDrop": true`, at most 2 turns / 35 words, one line that answers the question) -> CTA. One idea per
+slide; every figure a turn speaks is ON that slide (title, bullets, stats, chart), never only in the notes. attach-script refuses
+otherwise (src/shared/long-video-guards.ts), before any voice is made.
+
 ## 3d. Every format on its own terms (GOV-052..055, owner 2026-10-20)
 "long form video, reel, and carousel are the main things that have different strategies and requirements from content, story
 arc, and presentation". Each is substantiated and gets its own verdict; `run.mjs post` refuses until topic, substantiated,
