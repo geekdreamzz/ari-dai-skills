@@ -98,6 +98,10 @@ swap into the kit, the post pack copy (GOV-049), the kit page with every platfor
 "post it" then triggers ONLY `run.mjs post` and the ledger, and the reply carries every link at once: kit page, YouTube
 video, YouTube Short. If the owner changes the Short, re-swap it and re-run the kit phase before posting.
 
+**DraftKings Captain mode (GOV-057, owner 2026-10-22):** the Short shows the show's OWN lineup pick, researched from the data
+(salaries, injuries, line, last week): `"recipe": "dfs-showdown"` in short-beats.json and a beat on the `lineup` template
+(1 CPT + 5 FLEX with DraftKings salaries, total under $50,000, both teams), spoken by name. portrait-short.ts refuses without it.
+
 ## 3d. Every format on its own terms (GOV-052..055, owner 2026-10-20)
 "long form video, reel, and carousel are the main things that have different strategies and requirements from content, story
 arc, and presentation". Each is substantiated and gets its own verdict; `run.mjs post` refuses until topic, substantiated,
