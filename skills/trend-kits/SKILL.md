@@ -15,11 +15,36 @@ Claude Code IDE and cli as possible ... research + using claude to analyze image
 The platform stores pages, voices, renders on the local worker, gates (GOV rulebook), serves the kit page and posts to YouTube.
 Read `IDE-MODE.md` in content-governance first; this skill only adds the loop around it.
 
+## The continuous loop (owner 2026-10-23)
+Owner: *"keep looping through topics and creating and posting media kits and maintaining the index and publishing and
+substantiation and then next topic ... if there isn't you can just stop ... run as much as possible on the local pc here and
+minimize cost as much as possible and substantiate directly here in the IDE"*. Rulings the same day: **post automatically** once
+every gate and verdict passes; **local voices** for every host (~$0 a kit); **every topic is fair game** when the facts are
+verified and the visuals are real, licensed or honest AI graphics / data visuals; **no qualifying topic -> wait 30 min and
+re-hunt, stop after 3 empty hunts in a row** and tell the owner.
+
+Start it with `/loop run the trend-kits loop` (dynamic pacing). One pass = one topic, end to end:
+1. Check the STOP file. `run.mjs hunt 15 US` (fresh: GOV-060 refuses a read over 120 min old).
+2. Pick by **why it is viral** (GOV-060): the specific moment people are searching for, from the panel headlines, top posts and
+   related searches - not the background story. Test: "would this headline trend in any other week?" Active trends only; prefer
+   ones that started recently (the clock is the trend). Route to the datasphere: sports -> sports-intelligence, gaming ->
+   gaming-esports, everything else -> wtf-america (shown as **The Receipts**).
+3. Substantiate here (section 2), author (3), Short (3b), render (4), look at every frame, carousel; fix what the gates catch.
+4. `run.mjs ship <uri> <devDeckId> <renderJobId>` (Faceless profile): deck, pages, kit job, Short + carousel, kit page on prod. A
+   kit job that stops moving fails on its own (stall guard); re-run ship with `KIT_JOB=<id>` to wait on one already running.
+5. Verdicts carousel + kit (read them), then `run.mjs post <uri> <prodDeckId> public` - automatic, no owner stop. It refreshes the
+   media kit index. `run.mjs ledger add` with the kit + YouTube links. Message the owner the links (title + caption each).
+6. Next pass. Nothing passes the topic check -> ScheduleWakeup 1800 s and re-hunt; 3 empty hunts in a row -> stop the loop.
+Cost: research, image and frame checks are yours in the IDE; scrape, voices (Chatterbox, `npm run local-voice:start`), render,
+Short and carousel run on this PC; prod only stores pages and posts. Never cast an ElevenLabs voice in the loop: every dev host
+seat points at `local:<slug>` (scripts/local-voice/set-host-voice.mjs). Keep the dev API and render worker up; restart the worker
+after code changes.
+
 ## Setup every run
 - Workspace: `export WORK=.tmp/ide-driver/trend-kits/<YYYY-MM-DD>[-<n>]` inside dataspheres-ai. Receipts live in `$WORK/receipts.json`
   (`run.mjs status`); a crashed run resumes from its last receipt, never restarts.
 - Kill switch: `~/.dataspheres-trendkits/STOP` halts every stage (exit 3). Check it first; obey it.
-- Destination: the agent's datasphere (`run.mjs process <uri>` prints its recipe, baseline and gates). Go Viral lives in `wtf-america`;
+- Destination: the agent's datasphere (`run.mjs process <uri>` prints its recipe, baseline and gates). Go Viral lives in `wtf-america` (displayed as The Receipts since 2026-10-23);
   sports topics publish in `sports-intelligence` (GOV-029). Publish as the Faceless profile only.
 - Preflight: `run.mjs preflight <uri>` (GOV-042) must pass before any work.
 
@@ -29,9 +54,10 @@ downloaded hero images. Score every candidate on the recipe's scorecard (substan
 stake, identity-safe, runway). **Look at the hero images** (Read each `heroFile`): they tell you what the story really is.
 
 Routing before any research:
-- A death, shooting, disaster or abuse story is the **sensitive class**: never auto-published. Write `run.mjs verdict topic fail sensitive: <why>`
-  and move to the next candidate (or stop and tell the owner if they asked for coverage).
-- Pure celebrity / sports-score / entertainment-release chatter with no stake for the viewer scores low; skip it.
+- Every topic is fair game (owner 2026-10-23) when its facts can be verified and it can be shown with real, licensed or honest AI /
+  data visuals. Deaths, tragedies and allegations get extra care: official sources first, allegations attributed as allegations,
+  no speculation about victims, no graphic images. If you cannot verify it or show it honestly, skip it.
+- A score or headline with no viral moment (GOV-060) loses to one that has it.
 - The first candidate scoring >= the recipe threshold (default 60/100) wins. If none does, `run.mjs verdict topic fail none cleared <best score>`
   and end the run: a quiet tick is a correct result.
 
@@ -65,8 +91,7 @@ trended on analyst targets; the edition was the Iran war -> Hormuz -> $110 oil -
 Before the long video and the kit, plan the SHORT as its own production: `$WORK/short-beats.json` with six beats (hook, turn,
 climax, action, loop, signup), each on a portrait template (number, compare, photo, timeline, checklist, quote, signup) with its
 data and the voiced turns (or sentences) it speaks. `run.mjs short <renderJobId>` refuses on any GOV-048 issue and otherwise
-writes `$WORK/short/portrait-short.mp4` and prints the dev preview link. **Watch it, send it to the owner, and wait**: the
-owner's verdict on the short is the substance litmus test; `run.mjs verdict short pass|fail <what you saw and what the owner said>`;
+writes `$WORK/short/portrait-short.mp4` and prints the dev preview link. **Watch it frame by frame** (in the continuous loop you are the reviewer and it posts automatically, owner 2026-10-23; outside the loop send it to the owner and wait); `run.mjs verdict short pass|fail <what you saw and what the owner said>`;
 `run.mjs require short` before the kit. No two-speaker footer in portrait; one active-speaker chip; captions in the middle; no
 word may break.
 
