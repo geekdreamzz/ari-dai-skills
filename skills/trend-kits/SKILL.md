@@ -39,6 +39,34 @@ Cost: research, image and frame checks are yours in the IDE; scrape, voices (Cha
 Short and carousel run on this PC; prod only stores pages and posts. Voices are the one paid piece: the hosts' ElevenLabs voices (dev seats restored 2026-10-24). Keep the dev API and render worker up; restart the worker
 after code changes.
 
+## Themed kits: real-world news in a story world (owner 2026-10-24)
+Owner: *"use REAL project 3035 characters headshots and names as is and tell the trending news but with Project 3035 design
+aesthetics with the characters just living life doing something futuristic"*, *"treat it like a media kit but promote Project
+3035"*, *"Join the Project 3035 is a QR code to the Datasphere url is the CTA after you report the trending content"*, *"Build this
+in a themable way"*, *"use as many project 3035 characters as possible with different analysts personas and label each comic
+character ... name, house, city, commonwealth, location"*, *"make this a repeatable capability"*.
+
+A **theme** (`dataspheres-ai/config/kit-themes/<id>.json`) is everything world-specific: show name, datasphere, format per topic
+kind (`formats`: sports -> sports-desk with 4 seats, default -> explainer), the cast (canon slug, seat, anchor headshot, refs,
+ElevenLabs voice, house + how it was sourced, home), the panel look (canon style string, scene ideas), the label format, the CTA.
+Never invent names, houses or places: houses come from canon or from the canon houses rule (lineage), places are PLACE, CITY,
+COMMONWEALTH from canon with missing slots left out. Add a world = add a theme file.
+
+The flow is the normal media kit with four extra steps (everything else - GOV-060 pick, substantiation, gates, frames, ship,
+post - is unchanged):
+1. **Cast** - `node scripts/ide-driver/theme.mjs seat <theme> <base> <key>` on dev AND prod (idempotent; chips read
+   "House X · home").
+2. **Write** the deck/script/short/carousel as usual with the theme's seats; every line on a slide whose picture shows cast members
+   names them (the face audit); real news photos stay real and credited; then `theme.mjs apply <theme> $WORK` writes the CTA,
+   voices, cast, format and show name into every file.
+3. **Panels** - plates: `Project 3035/.venv python scripts/make_plate.py --aspect 9:16 --seeds 2 --prompt "<scene + theme style>"`;
+   panel specs (2 cast per panel, side/action/gaze/canon wardrobe) -> `theme.mjs panels <theme> <spec> <dir>` ->
+   `make_panel.py <dir>/shots.json --seeds 3` (identity, gaze, side and face-size QA; read every pass).
+4. **Labels** - `python -I scripts/ide-driver/label-panel.py <panel> <out> <labels.json>`: one tag per character on its side,
+   "NAME / House X / location". Copy labelled panels to `uploads/ide/<edition>/` and reference them in the deck.
+Fact-check pass before post (owner: "fact check everything"): grep every figure and claim in the script against the scraped
+source text; a conflict (e.g. a stat that moved during the game) uses the latest source and is noted in speakerNotes.
+
 ## Setup every run
 - Workspace: `export WORK=.tmp/ide-driver/trend-kits/<YYYY-MM-DD>[-<n>]` inside dataspheres-ai. Receipts live in `$WORK/receipts.json`
   (`run.mjs status`); a crashed run resumes from its last receipt, never restarts.
