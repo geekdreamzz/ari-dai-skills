@@ -19,7 +19,7 @@ Read `IDE-MODE.md` in content-governance first; this skill only adds the loop ar
 Owner: *"keep looping through topics and creating and posting media kits and maintaining the index and publishing and
 substantiation and then next topic ... if there isn't you can just stop ... run as much as possible on the local pc here and
 minimize cost as much as possible and substantiate directly here in the IDE"*. Rulings the same day: **post automatically** once
-every gate and verdict passes; **local voices** for every host (~$0 a kit); **every topic is fair game** when the facts are
+every gate and verdict passes; **voices: the hosts' ElevenLabs voices** (owner 2026-10-24: "i dont like the local voices - i prefer the elvenlabs or make the local voices better"; local voices return only after a blind A/B the owner prefers); **every topic is fair game** when the facts are
 verified and the visuals are real, licensed or honest AI graphics / data visuals; **no qualifying topic -> wait 30 min and
 re-hunt, stop after 3 empty hunts in a row** and tell the owner.
 
@@ -36,8 +36,7 @@ Start it with `/loop run the trend-kits loop` (dynamic pacing). One pass = one t
    media kit index. `run.mjs ledger add` with the kit + YouTube links. Message the owner the links (title + caption each).
 6. Next pass. Nothing passes the topic check -> ScheduleWakeup 1800 s and re-hunt; 3 empty hunts in a row -> stop the loop.
 Cost: research, image and frame checks are yours in the IDE; scrape, voices (Chatterbox, `npm run local-voice:start`), render,
-Short and carousel run on this PC; prod only stores pages and posts. Never cast an ElevenLabs voice in the loop: every dev host
-seat points at `local:<slug>` (scripts/local-voice/set-host-voice.mjs). Keep the dev API and render worker up; restart the worker
+Short and carousel run on this PC; prod only stores pages and posts. Voices are the one paid piece: the hosts' ElevenLabs voices (dev seats restored 2026-10-24). Keep the dev API and render worker up; restart the worker
 after code changes.
 
 ## Setup every run
