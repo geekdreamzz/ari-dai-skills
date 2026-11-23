@@ -73,6 +73,7 @@
 | `search` | Search across datasphere content |
 | `images` | Generate and manage images |
 | `media` | Media management utilities |
+| `compute` | Stage and manage compute jobs on the Media Studio queue (pictures, clips, music, renders) |
 | `folders` | Organize content into folders |
 | `linked_urls` | Manage linked URLs and web content |
 | `export` | Export datasphere content |
