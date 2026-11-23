@@ -1,3 +1,8 @@
+---
+name: breadcrumb
+description: Maintain the app breadcrumb navigation - one AppBreadcrumb component driven by the route; how to add or fix a crumb for a new page.
+---
+
 # Breadcrumb Navigation — Maintenance Guide
 
 ## Architecture Overview

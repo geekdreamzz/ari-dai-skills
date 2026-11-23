@@ -52,6 +52,31 @@ A job's fields: `status` (QUEUED, RUNNING, SUCCEEDED, FAILED, CANCELLED), `progr
 `reason` (why it failed), `mediaId` (the library item), and `outputs[]` (`{ url, mime, kind? }`). Fetch an output's `url` from
 `DAI_BASE` with the same Bearer header.
 
+## Job graphs: a chain of jobs in one request
+
+Stage a whole DAG with `POST /api/v2/compute/graphs` (helper: `graph-stage graph.json <datasphereId> --watch`):
+
+```json
+{ "label": "lighthouse", "nodes": [
+  { "key": "still", "jobType": "image.generate", "params": { "prompt": "a lighthouse on a rocky coast at dusk, a keeper waving", "width": 1024, "height": 1024 } },
+  { "key": "depth", "jobType": "image.depth",   "params": { "reference": { "$from": "still" } } },
+  { "key": "big",   "jobType": "image.upscale", "params": { "reference": { "$from": "still" }, "scale": 2 } } ] }
+```
+
+How a graph runs:
+- **Order:** nodes with nothing to wait for start at once, up to 4 open per graph. A node starts when everything it depends on has succeeded.
+- **Wiring:** `{ "$from": "key" }` becomes that node's library result. `"as": "id"` gives the bare id; `"output": n` gives its n-th extra result. A `$from` counts as a dependency, and `dependsOn: [keys]` adds others.
+- **Failure:** a failed node marks everything downstream SKIPPED; independent branches still finish.
+- **Limits:** the whole graph counts as **one** open run, and it holds up to 24 nodes.
+- **Refusals:** a bad graph is refused whole, with one `problems[]` entry per node and field. Nothing is created.
+
+Reading and steering it:
+- `GET /graphs/:id` returns one state shape: `status`, `progress`, counts per status, and `nodes[]` with `status`, `dependsOn`, `mediaId`, `outputs` and `reason`.
+- `GET /graphs/:id/events?after=<cursor>` returns typed events, oldest first. Pass `next` back as `after`.
+- `POST /graphs/:id/cancel` stops everything. `POST /graphs/:id/retry` re-runs what didn't succeed and keeps what did.
+- `GET /api/v2/compute/workflows` lists every Media Studio workflow with its params schema, so you can build valid params without guessing.
+- MCP / ARI tools: `list_media_workflows`, `stage_compute_job`, `stage_compute_graph`, `get_compute_graph`, `get_compute_graph_events`, `cancel_compute_graph`, `retry_compute_graph`, plus the single-job tools.
+
 ## Job types and params
 
 `jobType` is one of the platform's compute types, for example:

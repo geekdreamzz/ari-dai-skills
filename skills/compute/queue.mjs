@@ -8,6 +8,9 @@
 //   node queue.mjs events <jobId>
 //   node queue.mjs wait <jobId> [--wait-min 40]
 //   node queue.mjs cancel <jobId>
+//   node queue.mjs workflows                                   (the Media Studio workflows you can stage, with each params schema)
+//   node queue.mjs graph-stage <graph.json> <datasphereId> [--key <k>] [--watch]   (a DAG: nodes run in parallel, $from wires them)
+//   node queue.mjs graph <graphId> | graph-events <graphId> [--after <cursor>] | graph-watch <graphId> | graph-cancel <graphId> | graph-retry <graphId>
 //
 // Prints JSON. Exit 0 on success (stage/wait: the job SUCCEEDED), 1 on a failed/refused job, 2 on bad usage or no key.
 import fs from 'node:fs';
@@ -86,4 +89,39 @@ if (cmd === 'stage') {
   if (!a1) usage();
   const r = await api('POST', `/api/v2/compute/jobs/${a1}/cancel`);
   out(r.ok ? r.data : r); process.exit(r.ok ? 0 : 1);
+} else if (cmd === 'workflows') {
+  const r = await api('GET', '/api/v2/compute/workflows');
+  out(r.ok ? r.data : r); process.exit(r.ok ? 0 : 1);
+} else if (cmd === 'graph-stage') {
+  if (!a1 || !a2) usage();
+  const g = JSON.parse(fs.readFileSync(a1, 'utf8'));
+  const r = await api('POST', '/api/v2/compute/graphs', { ...g, datasphereId: a2, ...(flag('--key') ? { idempotencyKey: flag('--key').slice(0, 120) } : {}) });
+  if (!r.ok) { out({ graphId: null, status: 'REFUSED', reason: r.error ?? `HTTP ${r.status}`, problems: r.problems ?? [] }); process.exit(1); }
+  if (!has('--watch')) { out(r.data); process.exit(0); }
+  process.exit(await watchGraph(r.data.id));
+} else if (cmd === 'graph' || cmd === 'graph-cancel' || cmd === 'graph-retry') {
+  if (!a1) usage();
+  const r = cmd === 'graph' ? await api('GET', `/api/v2/compute/graphs/${a1}`) : await api('POST', `/api/v2/compute/graphs/${a1}/${cmd.slice(6)}`);
+  out(r.ok ? r.data : r); process.exit(r.ok ? 0 : 1);
+} else if (cmd === 'graph-events') {
+  if (!a1) usage();
+  const r = await api('GET', `/api/v2/compute/graphs/${a1}/events${flag('--after') ? `?after=${encodeURIComponent(flag('--after'))}` : ''}`);
+  out(r.ok ? r.data : r); process.exit(r.ok ? 0 : 1);
+} else if (cmd === 'graph-watch') {
+  if (!a1) usage();
+  process.exit(await watchGraph(a1));
 } else usage();
+
+// follow a graph with its event cursor until it ends; prints each event line to stderr and the final graph to stdout
+async function watchGraph(id) {
+  let after = '';
+  const until = Date.now() + Math.max(1, Number(flag('--wait-min') ?? 120)) * 60_000;
+  for (;;) {
+    const e = await api('GET', `/api/v2/compute/graphs/${id}/events${after ? `?after=${encodeURIComponent(after)}` : ''}`);
+    for (const ev of e.data?.events ?? []) console.error(`${ev.at} ${ev.nodeKey ?? 'graph'} ${ev.type}${ev.progress != null ? ` ${ev.progress}%` : ''} ${ev.message ?? ''}`);
+    if (e.data?.next) after = e.data.next;
+    const g = (await api('GET', `/api/v2/compute/graphs/${id}`)).data ?? {};
+    if (['SUCCEEDED', 'FAILED', 'CANCELLED'].includes(g.status) || Date.now() > until) { out(g); return g.status === 'SUCCEEDED' ? 0 : 1; }
+    await new Promise((w) => setTimeout(w, 10_000));
+  }
+}
