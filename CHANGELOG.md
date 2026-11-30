@@ -5,6 +5,10 @@ Format: [Semantic Versioning](https://semver.org). Breaking changes are marked *
 
 ---
 
+## 2026-11-23 - compute: stage and manage jobs on the Media Studio queue
+
+- New `compute` skill and dependency-free `queue.mjs` helper: stage a job (idempotency key, optional wait), list, read, follow its log, wait, cancel. It documents the three-open-jobs limit, refusals vs failures, outputs, and the no-test-runs rule. Generation work for a datasphere goes through the queue (runners, Studio History, billing, governance), not straight to a model vendor.
+
 ## 2026-10-19 - rulebook v25: GOV-047 the picture matches the line
 
 - A named person's picture is shown only over a line that names them; captions lead with the name and role (or `images[].person`); the render worker refuses a wrong face. IDE-MODE 6 explains the cue table.

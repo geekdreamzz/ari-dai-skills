@@ -1,3 +1,9 @@
+---
+name: all-dai-sdd
+description: Drive feature implementation from a living spec on Dataspheres AI - a seven-column lifecycle with research gating, sub-checklists, dependency enforcement, artifact tracing and a live stakeholder dashboard.
+argument-hint: "--scaffold-v2 <slug> | --intake | --advance | --trace-audit"
+---
+
 # all-dai-sdd — Spec-Driven Development
 
 Drive feature implementation from a living spec hosted on Dataspheres AI. Seven-column lifecycle with pre-flight research gating, sub-checklist propagation, dependency enforcement, artifact tracing, and a live stakeholder dashboard.

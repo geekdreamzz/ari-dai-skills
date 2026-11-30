@@ -1,3 +1,8 @@
+---
+name: playwright-tests
+description: Write and run Playwright screenshot tests as SDD validation artifacts - every UI or API validation task gets a test that runs, captures screenshots and posts evidence to the board.
+---
+
 # playwright-tests — SDD Validation Test Runner
 
 Playwright screenshot tests as first-class SDD validation artifacts. Every VA task that involves UI or API behavior MUST have a Playwright test that runs, captures screenshots, and posts evidence to the board via sdd-conductor.
