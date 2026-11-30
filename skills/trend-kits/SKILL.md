@@ -15,11 +15,63 @@ Claude Code IDE and cli as possible ... research + using claude to analyze image
 The platform stores pages, voices, renders on the local worker, gates (GOV rulebook), serves the kit page and posts to YouTube.
 Read `IDE-MODE.md` in content-governance first; this skill only adds the loop around it.
 
+## The continuous loop (owner 2026-10-23)
+Owner: *"keep looping through topics and creating and posting media kits and maintaining the index and publishing and
+substantiation and then next topic ... if there isn't you can just stop ... run as much as possible on the local pc here and
+minimize cost as much as possible and substantiate directly here in the IDE"*. Rulings the same day: **post automatically** once
+every gate and verdict passes; **voices: the hosts' ElevenLabs voices** (owner 2026-10-24: "i dont like the local voices - i prefer the elvenlabs or make the local voices better"; local voices return only after a blind A/B the owner prefers); **every topic is fair game** when the facts are
+verified and the visuals are real, licensed or honest AI graphics / data visuals; **no qualifying topic -> wait 30 min and
+re-hunt, stop after 3 empty hunts in a row** and tell the owner.
+
+Start it with `/loop run the trend-kits loop` (dynamic pacing). One pass = one topic, end to end:
+1. Check the STOP file. `run.mjs hunt 15 US` (fresh: GOV-060 refuses a read over 120 min old).
+2. Pick by **why it is viral** (GOV-060): the specific moment people are searching for, from the panel headlines, top posts and
+   related searches - not the background story. Test: "would this headline trend in any other week?" Active trends only; prefer
+   ones that started recently (the clock is the trend). Route to the datasphere: sports -> sports-intelligence, gaming ->
+   gaming-esports, everything else -> wtf-america (shown as **The Receipts**).
+3. Substantiate here (section 2), author (3), Short (3b), render (4), look at every frame, carousel; fix what the gates catch.
+4. `run.mjs ship <uri> <devDeckId> <renderJobId>` (Faceless profile): deck, pages, kit job, Short + carousel, kit page on prod. A
+   kit job that stops moving fails on its own (stall guard); re-run ship with `KIT_JOB=<id>` to wait on one already running.
+5. Verdicts carousel + kit (read them), then `run.mjs post <uri> <prodDeckId> public` - automatic, no owner stop. It refreshes the
+   media kit index. `run.mjs ledger add` with the kit + YouTube links. Message the owner the links (title + caption each).
+6. Next pass. Nothing passes the topic check -> ScheduleWakeup 1800 s and re-hunt; 3 empty hunts in a row -> stop the loop.
+Cost: research, image and frame checks are yours in the IDE; scrape, voices (Chatterbox, `npm run local-voice:start`), render,
+Short and carousel run on this PC; prod only stores pages and posts. Voices are the one paid piece: the hosts' ElevenLabs voices (dev seats restored 2026-10-24). Keep the dev API and render worker up; restart the worker
+after code changes.
+
+## Themed kits: real-world news in a story world (owner 2026-10-24)
+Owner: *"use REAL project 3035 characters headshots and names as is and tell the trending news but with Project 3035 design
+aesthetics with the characters just living life doing something futuristic"*, *"treat it like a media kit but promote Project
+3035"*, *"Join the Project 3035 is a QR code to the Datasphere url is the CTA after you report the trending content"*, *"Build this
+in a themable way"*, *"use as many project 3035 characters as possible with different analysts personas and label each comic
+character ... name, house, city, commonwealth, location"*, *"make this a repeatable capability"*.
+
+A **theme** (`dataspheres-ai/config/kit-themes/<id>.json`) is everything world-specific: show name, datasphere, format per topic
+kind (`formats`: sports -> sports-desk with 4 seats, default -> explainer), the cast (canon slug, seat, anchor headshot, refs,
+ElevenLabs voice, house + how it was sourced, home), the panel look (canon style string, scene ideas), the label format, the CTA.
+Never invent names, houses or places: houses come from canon or from the canon houses rule (lineage), places are PLACE, CITY,
+COMMONWEALTH from canon with missing slots left out. Add a world = add a theme file.
+
+The flow is the normal media kit with four extra steps (everything else - GOV-060 pick, substantiation, gates, frames, ship,
+post - is unchanged):
+1. **Cast** - `node scripts/ide-driver/theme.mjs seat <theme> <base> <key>` on dev AND prod (idempotent; chips read
+   "House X · home").
+2. **Write** the deck/script/short/carousel as usual with the theme's seats; every line on a slide whose picture shows cast members
+   names them (the face audit); real news photos stay real and credited; then `theme.mjs apply <theme> $WORK` writes the CTA,
+   voices, cast, format and show name into every file.
+3. **Panels** - plates: `Project 3035/.venv python scripts/make_plate.py --aspect 9:16 --seeds 2 --prompt "<scene + theme style>"`;
+   panel specs (2 cast per panel, side/action/gaze/canon wardrobe) -> `theme.mjs panels <theme> <spec> <dir>` ->
+   `make_panel.py <dir>/shots.json --seeds 3` (identity, gaze, side and face-size QA; read every pass).
+4. **Labels** - `python -I scripts/ide-driver/label-panel.py <panel> <out> <labels.json>`: one tag per character on its side,
+   "NAME / House X / location". Copy labelled panels to `uploads/ide/<edition>/` and reference them in the deck.
+Fact-check pass before post (owner: "fact check everything"): grep every figure and claim in the script against the scraped
+source text; a conflict (e.g. a stat that moved during the game) uses the latest source and is noted in speakerNotes.
+
 ## Setup every run
 - Workspace: `export WORK=.tmp/ide-driver/trend-kits/<YYYY-MM-DD>[-<n>]` inside dataspheres-ai. Receipts live in `$WORK/receipts.json`
   (`run.mjs status`); a crashed run resumes from its last receipt, never restarts.
 - Kill switch: `~/.dataspheres-trendkits/STOP` halts every stage (exit 3). Check it first; obey it.
-- Destination: the agent's datasphere (`run.mjs process <uri>` prints its recipe, baseline and gates). Go Viral lives in `wtf-america`;
+- Destination: the agent's datasphere (`run.mjs process <uri>` prints its recipe, baseline and gates). Go Viral lives in `wtf-america` (displayed as The Receipts since 2026-10-23);
   sports topics publish in `sports-intelligence` (GOV-029). Publish as the Faceless profile only.
 - Preflight: `run.mjs preflight <uri>` (GOV-042) must pass before any work.
 
@@ -29,9 +81,10 @@ downloaded hero images. Score every candidate on the recipe's scorecard (substan
 stake, identity-safe, runway). **Look at the hero images** (Read each `heroFile`): they tell you what the story really is.
 
 Routing before any research:
-- A death, shooting, disaster or abuse story is the **sensitive class**: never auto-published. Write `run.mjs verdict topic fail sensitive: <why>`
-  and move to the next candidate (or stop and tell the owner if they asked for coverage).
-- Pure celebrity / sports-score / entertainment-release chatter with no stake for the viewer scores low; skip it.
+- Every topic is fair game (owner 2026-10-23) when its facts can be verified and it can be shown with real, licensed or honest AI /
+  data visuals. Deaths, tragedies and allegations get extra care: official sources first, allegations attributed as allegations,
+  no speculation about victims, no graphic images. If you cannot verify it or show it honestly, skip it.
+- A score or headline with no viral moment (GOV-060) loses to one that has it.
 - The first candidate scoring >= the recipe threshold (default 60/100) wins. If none does, `run.mjs verdict topic fail none cleared <best score>`
   and end the run: a quiet tick is a correct result.
 
@@ -65,8 +118,7 @@ trended on analyst targets; the edition was the Iran war -> Hormuz -> $110 oil -
 Before the long video and the kit, plan the SHORT as its own production: `$WORK/short-beats.json` with six beats (hook, turn,
 climax, action, loop, signup), each on a portrait template (number, compare, photo, timeline, checklist, quote, signup) with its
 data and the voiced turns (or sentences) it speaks. `run.mjs short <renderJobId>` refuses on any GOV-048 issue and otherwise
-writes `$WORK/short/portrait-short.mp4` and prints the dev preview link. **Watch it, send it to the owner, and wait**: the
-owner's verdict on the short is the substance litmus test; `run.mjs verdict short pass|fail <what you saw and what the owner said>`;
+writes `$WORK/short/portrait-short.mp4` and prints the dev preview link. **Watch it frame by frame** (in the continuous loop you are the reviewer and it posts automatically, owner 2026-10-23; outside the loop send it to the owner and wait); `run.mjs verdict short pass|fail <what you saw and what the owner said>`;
 `run.mjs require short` before the kit. No two-speaker footer in portrait; one active-speaker chip; captions in the middle; no
 word may break.
 
@@ -98,6 +150,18 @@ swap into the kit, the post pack copy (GOV-049), the kit page with every platfor
 "post it" then triggers ONLY `run.mjs post` and the ledger, and the reply carries every link at once: kit page, YouTube
 video, YouTube Short. If the owner changes the Short, re-swap it and re-run the kit phase before posting.
 
+**DraftKings Captain mode (GOV-057, owner 2026-10-22):** the Short shows the show's OWN lineup pick, researched from the data
+(salaries, injuries, line, last week): `"recipe": "dfs-showdown"` in short-beats.json and a beat on the `lineup` template
+(1 CPT + 5 FLEX with DraftKings salaries, total under $50,000, both teams), spoken by name. portrait-short.ts refuses without it.
+
+**Long video: draw them in, keep screen and voice together, drop the mic (GOV-058/059, owner 2026-10-22 on the BioWare kit:
+"the flow and the on screen content vs narrative were way off and I didn't feel drawn into the video"; "it needs to feel more like
+a mic drop moment before you move onto a CTA").** Arc: tight welcome whose last line is the story -> the loss/stakes on screen ->
+who (one card) -> the question as its own statement slide -> follow the money -> the climax chart -> the other side -> the MIC DROP
+(a statement slide marked `"micDrop": true`, at most 2 turns / 35 words, one line that answers the question) -> CTA. One idea per
+slide; every figure a turn speaks is ON that slide (title, bullets, stats, chart), never only in the notes. attach-script refuses
+otherwise (src/shared/long-video-guards.ts), before any voice is made.
+
 ## 3d. Every format on its own terms (GOV-052..055, owner 2026-10-20)
 "long form video, reel, and carousel are the main things that have different strategies and requirements from content, story
 arc, and presentation". Each is substantiated and gets its own verdict; `run.mjs post` refuses until topic, substantiated,
@@ -122,6 +186,29 @@ pictures, slides, video, short, carousel and kit (plus embeds when `$WORK/embeds
 - **Three parts, plain labels**: The news, Why it matters ("Here's why it matters."), What to do ("What can people do?"). Every
   beat carries `section: what | so-what | now-what`; plates show the plain label. No unexplained term (COLA, Part B, trust fund);
   at most eight spoken figures. The renderer refuses on any miss.
+
+## Let the viewer hear it (owner 2026-10-21, TTS bake-off)
+When the story IS a sound (a voice comparison, a soundbite, a misread number), the viewer must hear the real recording, unaltered:
+- **Short**: a `short-script.json` line with `clip` (wav path), `speakerName`, `words` (Whisper word timings) plays that file instead of
+  a voiced line; `short-voice.ts` gain-matches it to the voiced lines (plain gain + peak limiter, no compression). Put it on the
+  `listen` template (name, free/paid tag, the clip's real waveform `peaks` with a synced playhead, facts); the chip names the voice heard.
+- **Long video**: the worker re-times and compresses every voiced turn, so a sample never rides inside the narration. End the slide on
+  a line that introduces it ("Here's Kokoro reading the same line."), render, then `node scripts/ide-driver/listen-inserts.mjs
+  inserts.json` splices each sample as its own segment at that slide's cut (SRT/VTT shifted, clip cues added). Copy the result over
+  the render's .mp4/.srt/.vtt (back up the originals), rebuild the .mp3, set the job's durations, THEN run the kit job. The full
+  vertical cut is built from the render timeline and carries no inserts.
+- A page of every recording (players + measured table) goes live on prod; `KIT_EXTRA_HTML=<file>` adds its link under the kit lede.
+
+## Local voices, owned personas, one-command ship (owner 2026-10-21)
+"platform users get eleven labs but us local dev can use our own local compute ... create new ai personas and make it easy to run
+locally and upload to prod the final media kit itself once it's composed." Full how-to: dataspheres-ai `scripts/local-voice/README.md`.
+- Personas with OWNED voices live in `config/local-personas.json` (faces: FLUX 3 Klein via the gateway; voices: Qwen3-TTS
+  VoiceDesign reference clips, read by Chatterbox). Voice ids are `local:<slug>`; `npm run local-voice:start` before voicing.
+- A script uses them with `"voices": {"host": "local:<slug>", ...}` and `"cast": {"host": "<slug>", ...}`.
+- `LOCAL_VOICE_ENGINE=kokoro` = fast drafts with each persona's Kokoro voice; the final render uses Chatterbox.
+- Compose everything locally, then `run.mjs ship <uri> <devDeckId> <renderJobId>`: deck, pages, the dev kit job (refused when it
+  comes back thin), the Short swap, the carousel and the kit page, all to prod. `run.mjs post` stays the owner's go.
+- New personas' names go to the owner before they are seated on prod (`scripts/local-voice/seat-personas.mjs`).
 
 ## What never happens
 - No verdict written without looking. No publish while a required verdict is missing or failed. No vendor or model names in copy.
