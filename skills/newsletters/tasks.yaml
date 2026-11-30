@@ -1,0 +1,1082 @@
+project: newsletter-skill
+targetDatasphere: dataspheres-ai
+initiative: newsletter-skill
+folder: "Feature Specs"
+
+tasks:
+
+  # ── RESEARCH ─────────────────────────────────────────────────────────────
+
+  - id: RS-001
+    type: research
+    title: "RS-001 · Audit newsletter API capabilities and existing skill gaps"
+    statusGroup: "Research"
+    priority: HIGH
+    tags: [newsletter-skill, sdd, research]
+    content: |
+      <pre><code class="language-yaml">
+      spec_id: SPEC-NL-RS-001
+      title: Audit newsletter API capabilities and existing skill gaps
+      spec_type: research
+      version: 1.0.0
+      status: ACTIVE
+      column: research
+      research_ref: null
+      tags: [newsletter-skill, sdd, research]
+      </code></pre>
+
+      <h3>Origin Prompts <!-- #origin --></h3>
+      <blockquote>
+        <p>"fill in all the gaps / I want to create newsletters, and manage all settings like frequency, personalization, and subscribers / I want to create forms and attach them to personalized newsletters / I want to manage drafts of newsletter issues without sending / I want to enable private chat and email replies / I want to test all this in Dev also"</p>
+        <p><em>— facelessaicoder, 2026-06-09</em></p>
+      </blockquote>
+
+      <h3>Problem Statement <!-- #problem --></h3>
+      <p>The existing <code>newsletters/SKILL.md</code> covered basic create/list/send but was missing: full <code>update_newsletter</code> field coverage (reply threading, planner wiring, AI model selection), subscriber lifecycle (profile, journal, answer submission), survey CRUD (edit/delete/reorder questions, analytics, export), draft management vs send distinction, and dev testing patterns for Windows/PowerShell.</p>
+
+      <h3>Approach Under Evaluation <!-- #approach --></h3>
+      <p>Pull the complete MCP schema from <code>GET /api/mcp/schema</code>, extract every newsletter/subscriber/survey tool with full field definitions, cross-reference against the existing SKILL.md, and document every gap with the correct API endpoint, field names, and behavioral rules from the <code>skillDescription</code> field.</p>
+
+      <h3>Search Results <!-- #search-results --></h3>
+      <blockquote>
+        <p>MCP schema tool: <code>update_newsletter</code> fields include <code>private_thread_enabled</code> (boolean), <code>billing_mode</code> (SUBSCRIBER | DATASPHERE_POOL), <code>planModeId</code>, <code>taskStatusFilter</code>, <code>contextWindowDays</code>, <code>globalContext</code>, <code>contentTemplate</code> — none of these were documented in the prior SKILL.md.</p>
+        <cite>Source: GET https://dataspheres-ai.onrender.com/api/mcp/schema — live schema fetch 2026-06-09</cite>
+      </blockquote>
+      <blockquote>
+        <p>MCP schema tool: <code>get_subscriber_profile</code> returns per-subscriber personalization profile including all mapped questions, current answers, and projected metadata fields. <code>submit_subscriber_answers</code> is idempotent — replaying the same payload overwrites previous answers for the same question/email pair.</p>
+        <cite>Source: GET https://dataspheres-ai.onrender.com/api/mcp/schema — live schema fetch 2026-06-09</cite>
+      </blockquote>
+      <blockquote>
+        <p>MCP schema tool: <code>draft_newsletter_issue</code> (POST /api/newsletters/:id/issues) creates a DRAFT that does NOT send. <code>update_newsletter_issue</code> (PATCH /api/newsletter-issues/:id) edits existing drafts. These are distinct from <code>generate_newsletter_issue</code> (AI generation) and <code>send_newsletter_issue</code> (irreversible send). The prior skill conflated these.</p>
+        <cite>Source: GET https://dataspheres-ai.onrender.com/api/mcp/schema — live schema fetch 2026-06-09</cite>
+      </blockquote>
+      <blockquote>
+        <p>Survey tools: <code>update_survey_question</code>, <code>delete_survey_question</code>, <code>reorder_survey_questions</code>, <code>get_survey_analytics</code>, <code>export_survey_responses</code> all exist in the schema but were absent from both the newsletters SKILL.md and the surveys SKILL.md.</p>
+        <cite>Source: GET https://dataspheres-ai.onrender.com/api/mcp/schema — live schema fetch 2026-06-09</cite>
+      </blockquote>
+
+      <h3>Codebase Context <!-- #codebase --></h3>
+      <p>N/A — this is a skills documentation project, not a source code change. Existing files being replaced/updated:</p>
+      <ul>
+        <li><code>skills/newsletters/SKILL.md</code> — prior version missing 18+ tools and all advanced settings</li>
+        <li><code>skills/surveys/SKILL.md</code> — missing question edit/delete/reorder, analytics, export</li>
+        <li><code>skills/newsletter-survey-workflow/SKILL.md</code> — covers personalized workflow scaffold only</li>
+      </ul>
+
+      <h3>Sources <!-- #sources --></h3>
+      <ul>
+        <li><a href="https://dataspheres-ai.onrender.com/api/mcp/schema">Dataspheres AI MCP Schema — live endpoint, fetched 2026-06-09</a> — authoritative source for all tool field definitions, endpoints, and skillDescriptions</li>
+        <li><a href="https://dataspheres.ai/app/developers/reference/">Dataspheres AI API Reference</a> — endpoint documentation including v1/v2 routing rules</li>
+      </ul>
+
+      <h3>Feasibility Evidence <!-- #feasibility --></h3>
+      <p>All tools confirmed present in the live MCP schema. Full field schemas fetched and validated against the existing SKILL.md. The updated SKILL.md has been written to <code>skills/newsletters/SKILL.md</code> covering all 28 tools. No blocking dependencies — pure documentation work.</p>
+
+      <h3>Recommendation <!-- #rec --></h3>
+      <p>The comprehensive SKILL.md is complete. The remaining work is: (1) verify the dev testing patterns work on Windows, (2) confirm reply threading fields behave as documented, (3) add a verification checklist E2E test, (4) ensure the surveys SKILL.md is also updated with missing tools.</p>
+
+      <h3>Validation Criteria <!-- #vc --></h3>
+      <ul>
+        <li>All 28 newsletter/subscriber/survey tools documented with correct endpoints</li>
+        <li>Dev testing section works on Windows PowerShell</li>
+        <li>Reply threading fields confirmed in update_newsletter response</li>
+        <li>E2E verification checklist passes against a real dev datasphere</li>
+      </ul>
+
+  # ── NORTH STARS ──────────────────────────────────────────────────────────
+
+  - id: NS-001
+    type: north-star
+    title: "NS-001 · Ari Newsletter Management — complete lifecycle coverage"
+    statusGroup: "North Stars"
+    priority: HIGH
+    tags: [newsletter-skill, sdd, north-star]
+    content: |
+      <pre><code class="language-yaml">
+      spec_id: SPEC-NL-NS-001
+      title: Ari Newsletter Management -- complete lifecycle coverage
+      spec_type: architecture
+      version: 1.0.0
+      status: ACTIVE
+      column: north-stars
+      research_ref: RS-001
+      tags: [newsletter-skill, sdd, north-star]
+      </code></pre>
+
+      <h3>Origin Prompts <!-- #origin --></h3>
+      <blockquote>
+        <p>"fill in all the gaps / I want to create newsletters, and manage all settings like frequency, personalization, and subscribers / I want to create forms and attach them to personalized newsletters / I want to manage drafts of newsletter issues without sending / I want to enable private chat and email replies / I want to test all this in Dev also"</p>
+        <p><em>— facelessaicoder, 2026-06-09</em></p>
+      </blockquote>
+
+      <h3>Codebase Context <!-- #codebase --></h3>
+      <p>Source of truth: <code>skills/newsletters/SKILL.md</code> (just rewritten), <code>skills/surveys/SKILL.md</code>, <code>skills/newsletter-survey-workflow/SKILL.md</code>. No application code changes — this initiative lives entirely in skill documentation files.</p>
+      <pre><code class="language-yaml">
+      # skills/newsletters/SKILL.md — newly written, covers 28 tools
+      # skills/surveys/SKILL.md — needs update for edit/delete/reorder/analytics/export
+      # skills/newsletter-survey-workflow/SKILL.md — personalized scaffold, keep as-is
+      </code></pre>
+
+      <h3>Architecture Constraints <!-- #arch --></h3>
+      <ul>
+        <li>Skills are SKILL.md files — no TypeScript/JS code changes</li>
+        <li>dai-sync must not overwrite newsletters/SKILL.md (<!-- dai-sync: skip --> header required)</li>
+        <li>All tool names must match exact MCP schema IDs</li>
+        <li>API endpoints must match live schema (v1 URI vs v2 DB ID distinction)</li>
+        <li>Windows PowerShell patterns required — no bash-only commands in dev section</li>
+      </ul>
+
+      <h3>Vision <!-- #vision --></h3>
+      <p>Any Ari user can ask "set up a personalized newsletter," "add a subscriber," "draft this issue without sending," or "enable replies" and get a complete, correct, working answer — including form wiring, metadata mapping, reply threading, and a local dev test flow — with no gaps, no wrong endpoints, and no missing fields.</p>
+
+      <h3>North Star Checklist <!-- #checklist --></h3>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>EP-001 &middot; Core newsletter setup and configuration -- Epic complete</p></li>
+        <li data-type="taskItem" data-checked="false"><p>EP-002 &middot; Subscriber management -- Epic complete</p></li>
+        <li data-type="taskItem" data-checked="false"><p>EP-003 &middot; Survey-to-newsletter personalization pipeline -- Epic complete</p></li>
+        <li data-type="taskItem" data-checked="false"><p>EP-004 &middot; Draft and issue management -- Epic complete</p></li>
+        <li data-type="taskItem" data-checked="false"><p>EP-005 &middot; Reply threading and community engagement -- Epic complete</p></li>
+        <li data-type="taskItem" data-checked="false"><p>EP-006 &middot; Dev testing and verification -- Epic complete</p></li>
+      </ul>
+
+      <h3>Success Criteria <!-- #sc --></h3>
+      <ul>
+        <li>newsletters/SKILL.md covers all 28 tools with correct endpoints and field names</li>
+        <li>surveys/SKILL.md updated with edit/delete/reorder/analytics/export tools</li>
+        <li>Dev test flow executes end-to-end on Windows without bash-only commands</li>
+        <li>Reply threading settings documented with both billing modes</li>
+        <li>Verification checklist in SKILL.md passes against a real datasphere</li>
+      </ul>
+
+      <h2>Acceptance Criteria <!-- #ac --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>All 6 Epics verified and individually accepted</p></li>
+        <li data-type="taskItem" data-checked="false"><p>newsletters/SKILL.md passes a blind spot audit (no missing tools from MCP schema)</p></li>
+        <li data-type="taskItem" data-checked="false"><p>Windows dev test flow confirmed working</p></li>
+      </ul>
+      <h2>Functional Requirements <!-- #fr --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>FR-1: Every MCP newsletter/subscriber/survey tool has an entry in a skill file</p></li>
+        <li data-type="taskItem" data-checked="false"><p>FR-2: Each tool entry includes endpoint, required fields, and behavioral notes</p></li>
+        <li data-type="taskItem" data-checked="false"><p>FR-3: Dev section is Windows-native (PowerShell, no /dev/null, no bash-isms)</p></li>
+      </ul>
+      <h2>Non-Functional Requirements <!-- #nfr --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>NFR-1: SKILL.md files stay under ~500 lines (readable, not encyclopedic)</p></li>
+        <li data-type="taskItem" data-checked="false"><p>NFR-2: dai-sync: skip header on all hand-written newsletter skills</p></li>
+      </ul>
+
+  # ── EPICS ────────────────────────────────────────────────────────────────
+
+  - id: EP-001
+    type: epic
+    title: "EP-001 · Core newsletter setup and configuration"
+    statusGroup: "Epics"
+    priority: HIGH
+    tags: [newsletter-skill, sdd, epic]
+    north_star_ref: NS-001
+    content: |
+      <pre><code class="language-yaml">
+      spec_id: SPEC-NL-EP-001
+      title: Core newsletter setup and configuration
+      spec_type: user-journey
+      version: 1.0.0
+      status: ACTIVE
+      column: epics
+      north_star_ref: NS-001
+      tags: [newsletter-skill, sdd, epic]
+      </code></pre>
+      <h2>Phase Summary</h2>
+      <p>Ari can create a newsletter with all settings wired (personalization mode, AI model, schedule, web search, planner task wiring, global context) and update any setting after creation.</p>
+      <h2>Execution Checklist</h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>EX-001 &middot; Verify create_newsletter all fields documented and correct</p></li>
+        <li data-type="taskItem" data-checked="false"><p>EX-002 &middot; Verify update_newsletter all fields documented (incl. planner wiring and reply threading)</p></li>
+      </ul>
+      <h2>Acceptance Criteria <!-- #ac --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>create_newsletter: all 10 fields present with correct types and defaults</p></li>
+        <li data-type="taskItem" data-checked="false"><p>update_newsletter: all 15 fields present including private_thread_enabled, billing_mode, planModeId, taskStatusFilter, contextWindowDays, globalContext</p></li>
+        <li data-type="taskItem" data-checked="false"><p>Settings reference table covers all 6 schedule types and 3 personalization modes</p></li>
+      </ul>
+      <h2>Functional Requirements <!-- #fr --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>FR-1: systemInstructions voice-type templates documented for all 3 voice modes</p></li>
+        <li data-type="taskItem" data-checked="false"><p>FR-2: Planner wiring pattern (planModeId + taskStatusFilter) explained with example</p></li>
+      </ul>
+      <h2>Non-Functional Requirements <!-- #nfr --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>NFR-1: API mount note (newsletters at /api/ not /api/v1/) prominently placed</p></li>
+      </ul>
+
+  - id: EP-002
+    type: epic
+    title: "EP-002 · Subscriber management"
+    statusGroup: "Epics"
+    priority: HIGH
+    tags: [newsletter-skill, sdd, epic]
+    north_star_ref: NS-001
+    content: |
+      <pre><code class="language-yaml">
+      spec_id: SPEC-NL-EP-002
+      title: Subscriber management
+      spec_type: user-journey
+      version: 1.0.0
+      status: ACTIVE
+      column: epics
+      north_star_ref: NS-001
+      </code></pre>
+      <h2>Phase Summary</h2>
+      <p>Full subscriber lifecycle: add (email or userId, with/without invite), remove, list with status filter, get profile (questions + answers + metadata), submit answers on their behalf, and view their issue journal.</p>
+      <h2>Execution Checklist</h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>EX-003 &middot; Verify subscriber add/remove/list documented with all fields and status meanings</p></li>
+        <li data-type="taskItem" data-checked="false"><p>EX-004 &middot; Verify get_subscriber_profile and submit_subscriber_answers documented</p></li>
+      </ul>
+      <h2>Acceptance Criteria <!-- #ac --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>add_newsletter_subscriber: email, name, phoneNumber, userId, invite fields documented</p></li>
+        <li data-type="taskItem" data-checked="false"><p>ACTIVE/PENDING/UNSUBSCRIBED/BOUNCED status meanings explained</p></li>
+        <li data-type="taskItem" data-checked="false"><p>get_subscriber_profile and submit_subscriber_answers documented with answer format table</p></li>
+        <li data-type="taskItem" data-checked="false"><p>get_subscriber_journal documented</p></li>
+        <li data-type="taskItem" data-checked="false"><p>Admin bulk management URL provided</p></li>
+      </ul>
+      <h2>Functional Requirements <!-- #fr --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>FR-1: Two subscribe paths explained (self-subscribe URL vs manual add)</p></li>
+        <li data-type="taskItem" data-checked="false"><p>FR-2: submit_subscriber_answers answer format mapping table present</p></li>
+      </ul>
+      <h2>Non-Functional Requirements <!-- #nfr --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>NFR-1: UNSUBSCRIBED warning (never re-add without consent) prominent</p></li>
+      </ul>
+
+  - id: EP-003
+    type: epic
+    title: "EP-003 · Survey-to-newsletter personalization pipeline"
+    statusGroup: "Epics"
+    priority: HIGH
+    tags: [newsletter-skill, sdd, epic]
+    north_star_ref: NS-001
+    content: |
+      <pre><code class="language-yaml">
+      spec_id: SPEC-NL-EP-003
+      title: Survey-to-newsletter personalization pipeline
+      spec_type: user-journey
+      version: 1.0.0
+      status: ACTIVE
+      column: epics
+      north_star_ref: NS-001
+      </code></pre>
+      <h2>Phase Summary</h2>
+      <p>Full form pipeline: create survey, AI-generate questions, edit/delete/reorder, view analytics and export responses, link to newsletter, suggest mappings, create mappings, verify wiring.</p>
+      <h2>Execution Checklist</h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>EX-005 &middot; Verify survey CRUD (create + full question lifecycle) documented</p></li>
+        <li data-type="taskItem" data-checked="false"><p>EX-006 &middot; Verify link_survey_to_newsletter + suggest/create/list mappings documented</p></li>
+      </ul>
+      <h2>Acceptance Criteria <!-- #ac --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>All 9 answer formats documented with choices format note and CHECKBOX/allowMultiple warning</p></li>
+        <li data-type="taskItem" data-checked="false"><p>update_survey_question, delete_survey_question, reorder_survey_questions documented</p></li>
+        <li data-type="taskItem" data-checked="false"><p>get_survey_analytics and export_survey_responses documented</p></li>
+        <li data-type="taskItem" data-checked="false"><p>link_survey_to_newsletter explains the 3 things it does (invite codes, AI context badge, generation service wiring)</p></li>
+        <li data-type="taskItem" data-checked="false"><p>5 mapping types documented (DIRECT, BOOLEAN, ARRAY_APPEND, OBJECT_MERGE, TRANSFORM)</p></li>
+      </ul>
+      <h2>Functional Requirements <!-- #fr --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>FR-1: suggest_survey_mappings + create_survey_mapping workflow is the primary path (not manual-only)</p></li>
+        <li data-type="taskItem" data-checked="false"><p>FR-2: Verification checklist for "is personalization wired?" included</p></li>
+      </ul>
+      <h2>Non-Functional Requirements <!-- #nfr --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>NFR-1: surveys/SKILL.md also updated with the missing tools</p></li>
+      </ul>
+
+  - id: EP-004
+    type: epic
+    title: "EP-004 · Draft and issue management"
+    statusGroup: "Epics"
+    priority: HIGH
+    tags: [newsletter-skill, sdd, epic]
+    north_star_ref: NS-001
+    content: |
+      <pre><code class="language-yaml">
+      spec_id: SPEC-NL-EP-004
+      title: Draft and issue management
+      spec_type: user-journey
+      version: 1.0.0
+      status: ACTIVE
+      column: epics
+      north_star_ref: NS-001
+      </code></pre>
+      <h2>Phase Summary</h2>
+      <p>Ari can create, edit, and manage draft issues without ever sending. Clear separation between draft_newsletter_issue (safe), update_newsletter_issue (edit), generate_newsletter_issue (AI), and send_newsletter_issue (hard gate).</p>
+      <h2>Execution Checklist</h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>EX-007 &middot; Verify draft/update/list/generate issue tools documented with clear send-vs-draft distinction</p></li>
+      </ul>
+      <h2>Acceptance Criteria <!-- #ac --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>draft_newsletter_issue and update_newsletter_issue clearly distinguished</p></li>
+        <li data-type="taskItem" data-checked="false"><p>Append vs replace guidance for update_newsletter_issue present</p></li>
+        <li data-type="taskItem" data-checked="false"><p>send_newsletter_issue marked irreversible with HIL gate requirement</p></li>
+        <li data-type="taskItem" data-checked="false"><p>preview_personalized_newsletter documented as safe (no send)</p></li>
+      </ul>
+      <h2>Functional Requirements <!-- #fr --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>FR-1: "Don&apos;t call draft_newsletter_issue when already on issue editor" rule documented</p></li>
+      </ul>
+      <h2>Non-Functional Requirements <!-- #nfr --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>NFR-1: Email-safe HTML subset vs platform-only subset clearly distinguished</p></li>
+      </ul>
+
+  - id: EP-005
+    type: epic
+    title: "EP-005 · Reply threading and community engagement"
+    statusGroup: "Epics"
+    priority: MEDIUM
+    tags: [newsletter-skill, sdd, epic]
+    north_star_ref: NS-001
+    content: |
+      <pre><code class="language-yaml">
+      spec_id: SPEC-NL-EP-005
+      title: Reply threading and community engagement
+      spec_type: user-journey
+      version: 1.0.0
+      status: ACTIVE
+      column: epics
+      north_star_ref: NS-001
+      </code></pre>
+      <h2>Phase Summary</h2>
+      <p>private_thread_enabled + billing_mode settings, how reply-to routing works, billing mode tradeoffs, and how to enable/test.</p>
+      <h2>Execution Checklist</h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>EX-008 &middot; Verify reply threading settings and billing modes documented</p></li>
+      </ul>
+      <h2>Acceptance Criteria <!-- #ac --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>private_thread_enabled field documented with how unique Reply-To addressing works</p></li>
+        <li data-type="taskItem" data-checked="false"><p>SUBSCRIBER vs DATASPHERE_POOL billing modes explained with tradeoffs</p></li>
+        <li data-type="taskItem" data-checked="false"><p>Capacity requirement for DATASPHERE_POOL noted</p></li>
+      </ul>
+      <h2>Functional Requirements <!-- #fr --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>FR-1: Update path (via update_newsletter) is the only way to enable -- set at create time not supported</p></li>
+      </ul>
+      <h2>Non-Functional Requirements <!-- #nfr --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>NFR-1: Reply threading section references the group chat behavior (not just email)</p></li>
+      </ul>
+
+  - id: EP-006
+    type: epic
+    title: "EP-006 · Dev testing and verification"
+    statusGroup: "Epics"
+    priority: HIGH
+    tags: [newsletter-skill, sdd, epic]
+    north_star_ref: NS-001
+    content: |
+      <pre><code class="language-yaml">
+      spec_id: SPEC-NL-EP-006
+      title: Dev testing and verification
+      spec_type: user-journey
+      version: 1.0.0
+      status: ACTIVE
+      column: epics
+      north_star_ref: NS-001
+      </code></pre>
+      <h2>Phase Summary</h2>
+      <p>Windows-native dev test flow using DAI_LOCAL_KEY, PowerShell patterns for JSON bodies, E2E playwright test command, and a dev vs prod checklist.</p>
+      <h2>Execution Checklist</h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>EX-009 &middot; Verify dev testing section works on Windows and covers full flow</p></li>
+        <li data-type="taskItem" data-checked="false"><p>EX-010 &middot; Update surveys/SKILL.md with missing tools</p></li>
+      </ul>
+      <h2>Acceptance Criteria <!-- #ac --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>Local API key (DAI_LOCAL_KEY) documented for dev use</p></li>
+        <li data-type="taskItem" data-checked="false"><p>PowerShell Invoke-RestMethod patterns provided (no bash-only commands)</p></li>
+        <li data-type="taskItem" data-checked="false"><p>E2E Playwright test command documented</p></li>
+        <li data-type="taskItem" data-checked="false"><p>Dev vs prod checklist (never send to real subscribers from dev) present</p></li>
+        <li data-type="taskItem" data-checked="false"><p>surveys/SKILL.md updated with edit/delete/reorder/analytics/export</p></li>
+      </ul>
+      <h2>Functional Requirements <!-- #fr --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>FR-1: JSON body via $env:TEMP file pattern documented for Windows PowerShell</p></li>
+      </ul>
+      <h2>Non-Functional Requirements <!-- #nfr --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>NFR-1: No bash-only patterns (/dev/null, /tmp, export VAR=) in dev section</p></li>
+      </ul>
+
+  # ── EXECUTION ────────────────────────────────────────────────────────────
+
+  - id: EX-001
+    type: execution
+    title: "EX-001 · Verify create_newsletter all fields documented and correct"
+    statusGroup: "Execution"
+    priority: HIGH
+    tags: [newsletter-skill, sdd, execution]
+    epic_ref: EP-001
+    north_star_ref: NS-001
+    content: |
+      <pre><code class="language-yaml">
+      spec_id: SPEC-NL-EX-001
+      title: Verify create_newsletter all fields documented and correct
+      spec_type: algorithm
+      version: 1.0.0
+      status: ACTIVE
+      column: execution
+      epic_ref: EP-001
+      north_star_ref: NS-001
+      validation_ref: VA-001
+      </code></pre>
+      <h3>Implementation Files <!-- #impl --></h3>
+      <ul>
+        <li><code>skills/newsletters/SKILL.md</code></li>
+      </ul>
+      <h2>Acceptance Criteria <!-- #ac --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>datasphereId, name, description, personalizationMode, systemInstructions, globalContext, enableWebSearch, webSearchInstructions, aiModel, scheduleType all present</p></li>
+        <li data-type="taskItem" data-checked="false"><p>Endpoint is POST /api/dataspheres/:datasphereId/newsletters (uses DB ID)</p></li>
+        <li data-type="taskItem" data-checked="false"><p>3 voice-type systemInstructions templates present</p></li>
+        <li data-type="taskItem" data-checked="false"><p>HIL flow documented (gather 5 dimensions, draft systemInstructions, confirm)</p></li>
+      </ul>
+      <h2>Functional Requirements <!-- #fr --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>FR-1: All 3 personalizationMode values explained (NONE/TEMPLATE/PERSONALIZED)</p></li>
+        <li data-type="taskItem" data-checked="false"><p>FR-2: All 3 aiModel options listed with guidance on when to use each</p></li>
+      </ul>
+      <h2>Non-Functional Requirements <!-- #nfr --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>NFR-1: API mount note (POST /api/ not /api/v1/) in API reference table</p></li>
+      </ul>
+
+  - id: EX-002
+    type: execution
+    title: "EX-002 · Verify update_newsletter all fields documented"
+    statusGroup: "Execution"
+    priority: HIGH
+    tags: [newsletter-skill, sdd, execution]
+    epic_ref: EP-001
+    north_star_ref: NS-001
+    content: |
+      <pre><code class="language-yaml">
+      spec_id: SPEC-NL-EX-002
+      title: Verify update_newsletter all fields documented
+      spec_type: algorithm
+      version: 1.0.0
+      status: ACTIVE
+      column: execution
+      epic_ref: EP-001
+      north_star_ref: NS-001
+      validation_ref: VA-002
+      </code></pre>
+      <h3>Implementation Files <!-- #impl --></h3>
+      <ul>
+        <li><code>skills/newsletters/SKILL.md</code></li>
+      </ul>
+      <h2>Acceptance Criteria <!-- #ac --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>private_thread_enabled and billing_mode fields present with values and explanation</p></li>
+        <li data-type="taskItem" data-checked="false"><p>planModeId and taskStatusFilter documented with the event-calendar pattern</p></li>
+        <li data-type="taskItem" data-checked="false"><p>contextWindowDays and globalContext fields present</p></li>
+        <li data-type="taskItem" data-checked="false"><p>contentTemplate for TEMPLATE mode with {{variable}} syntax documented</p></li>
+        <li data-type="taskItem" data-checked="false"><p>Settings reference table covers all 15 update_newsletter fields</p></li>
+      </ul>
+      <h2>Functional Requirements <!-- #fr --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>FR-1: Planner wiring section explains board creation + planModeId + taskStatusFilter flow</p></li>
+      </ul>
+      <h2>Non-Functional Requirements <!-- #nfr --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>NFR-1: Reply threading section warns DATASPHERE_POOL requires active paid capacity</p></li>
+      </ul>
+
+  - id: EX-003
+    type: execution
+    title: "EX-003 · Verify subscriber add/remove/list documented with all fields"
+    statusGroup: "Execution"
+    priority: HIGH
+    tags: [newsletter-skill, sdd, execution]
+    epic_ref: EP-002
+    north_star_ref: NS-001
+    content: |
+      <pre><code class="language-yaml">
+      spec_id: SPEC-NL-EX-003
+      title: Verify subscriber add/remove/list documented with all fields
+      spec_type: algorithm
+      version: 1.0.0
+      status: ACTIVE
+      column: execution
+      epic_ref: EP-002
+      north_star_ref: NS-001
+      validation_ref: VA-003
+      </code></pre>
+      <h3>Implementation Files <!-- #impl --></h3>
+      <ul>
+        <li><code>skills/newsletters/SKILL.md</code></li>
+      </ul>
+      <h2>Acceptance Criteria <!-- #ac --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>add_newsletter_subscriber: email, name, phoneNumber, userId, invite fields all present</p></li>
+        <li data-type="taskItem" data-checked="false"><p>invite:false vs invite:true (ACTIVE immediately vs PENDING with confirmation) explained</p></li>
+        <li data-type="taskItem" data-checked="false"><p>list_newsletter_subscribers status filter (ACTIVE/PENDING/UNSUBSCRIBED) documented</p></li>
+        <li data-type="taskItem" data-checked="false"><p>All 4 status meanings (ACTIVE/PENDING/UNSUBSCRIBED/BOUNCED) explained</p></li>
+        <li data-type="taskItem" data-checked="false"><p>Admin bulk URL /app/{uri}/newsletters/{id}/subscribers present</p></li>
+      </ul>
+      <h2>Functional Requirements <!-- #fr --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>FR-1: Self-subscribe URL (/newsletters/{slug}) vs manual add distinction clear</p></li>
+      </ul>
+      <h2>Non-Functional Requirements <!-- #nfr --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>NFR-1: UNSUBSCRIBED consent warning present and prominent</p></li>
+      </ul>
+
+  - id: EX-004
+    type: execution
+    title: "EX-004 · Verify get_subscriber_profile and submit_subscriber_answers documented"
+    statusGroup: "Execution"
+    priority: HIGH
+    tags: [newsletter-skill, sdd, execution]
+    epic_ref: EP-002
+    north_star_ref: NS-001
+    content: |
+      <pre><code class="language-yaml">
+      spec_id: SPEC-NL-EX-004
+      title: Verify get_subscriber_profile and submit_subscriber_answers documented
+      spec_type: algorithm
+      version: 1.0.0
+      status: ACTIVE
+      column: execution
+      epic_ref: EP-002
+      north_star_ref: NS-001
+      validation_ref: VA-003
+      </code></pre>
+      <h3>Implementation Files <!-- #impl --></h3>
+      <ul>
+        <li><code>skills/newsletters/SKILL.md</code></li>
+      </ul>
+      <h2>Acceptance Criteria <!-- #ac --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>get_subscriber_profile: subscriberId and magicToken fields documented</p></li>
+        <li data-type="taskItem" data-checked="false"><p>Return value explained (questions + answers + metadata fields)</p></li>
+        <li data-type="taskItem" data-checked="false"><p>submit_subscriber_answers: answers array format with all 5 answer formats documented</p></li>
+        <li data-type="taskItem" data-checked="false"><p>Idempotent behavior noted (replay overwrites)</p></li>
+        <li data-type="taskItem" data-checked="false"><p>get_subscriber_journal documented</p></li>
+      </ul>
+      <h2>Functional Requirements <!-- #fr --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>FR-1: "Call get_subscriber_profile first before submit_subscriber_answers" workflow present</p></li>
+      </ul>
+      <h2>Non-Functional Requirements <!-- #nfr --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>NFR-1: magicToken use case (anonymous subscriber access) explained</p></li>
+      </ul>
+
+  - id: EX-005
+    type: execution
+    title: "EX-005 · Verify survey CRUD and full question lifecycle documented"
+    statusGroup: "Execution"
+    priority: HIGH
+    tags: [newsletter-skill, sdd, execution]
+    epic_ref: EP-003
+    north_star_ref: NS-001
+    content: |
+      <pre><code class="language-yaml">
+      spec_id: SPEC-NL-EX-005
+      title: Verify survey CRUD and full question lifecycle documented
+      spec_type: algorithm
+      version: 1.0.0
+      status: ACTIVE
+      column: execution
+      epic_ref: EP-003
+      north_star_ref: NS-001
+      validation_ref: VA-004
+      </code></pre>
+      <h3>Implementation Files <!-- #impl --></h3>
+      <ul>
+        <li><code>skills/newsletters/SKILL.md</code></li>
+        <li><code>skills/surveys/SKILL.md</code></li>
+      </ul>
+      <h2>Acceptance Criteria <!-- #ac --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>All 9 answer formats in a table with choices requirement and allowMultiple note</p></li>
+        <li data-type="taskItem" data-checked="false"><p>CHECKBOX/allowMultiple: true CRITICAL note present</p></li>
+        <li data-type="taskItem" data-checked="false"><p>update_survey_question documented</p></li>
+        <li data-type="taskItem" data-checked="false"><p>delete_survey_question documented</p></li>
+        <li data-type="taskItem" data-checked="false"><p>reorder_survey_questions documented</p></li>
+        <li data-type="taskItem" data-checked="false"><p>get_survey_analytics documented</p></li>
+        <li data-type="taskItem" data-checked="false"><p>export_survey_responses documented with format options</p></li>
+        <li data-type="taskItem" data-checked="false"><p>surveys/SKILL.md updated with these missing tools</p></li>
+      </ul>
+      <h2>Functional Requirements <!-- #fr --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>FR-1: generate_survey_questions as the primary path for question creation</p></li>
+      </ul>
+      <h2>Non-Functional Requirements <!-- #nfr --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>NFR-1: choices format { options: ["str"] } vs objects noted as CRITICAL</p></li>
+      </ul>
+
+  - id: EX-006
+    type: execution
+    title: "EX-006 · Verify link_survey_to_newsletter and mappings pipeline documented"
+    statusGroup: "Execution"
+    priority: HIGH
+    tags: [newsletter-skill, sdd, execution]
+    epic_ref: EP-003
+    north_star_ref: NS-001
+    content: |
+      <pre><code class="language-yaml">
+      spec_id: SPEC-NL-EX-006
+      title: Verify link_survey_to_newsletter and mappings pipeline documented
+      spec_type: algorithm
+      version: 1.0.0
+      status: ACTIVE
+      column: execution
+      epic_ref: EP-003
+      north_star_ref: NS-001
+      validation_ref: VA-004
+      </code></pre>
+      <h3>Implementation Files <!-- #impl --></h3>
+      <ul>
+        <li><code>skills/newsletters/SKILL.md</code></li>
+      </ul>
+      <h2>Acceptance Criteria <!-- #ac --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>link_survey_to_newsletter explains 3 effects: invite codes, AI context badge, generation wiring</p></li>
+        <li data-type="taskItem" data-checked="false"><p>codePrefix field documented</p></li>
+        <li data-type="taskItem" data-checked="false"><p>suggest_survey_mappings documented as primary mapping path</p></li>
+        <li data-type="taskItem" data-checked="false"><p>create_survey_mapping: all 5 mappingType values with descriptions</p></li>
+        <li data-type="taskItem" data-checked="false"><p>list_survey_mappings documented</p></li>
+        <li data-type="taskItem" data-checked="false"><p>Personalization verification checklist (5 items) present</p></li>
+      </ul>
+      <h2>Functional Requirements <!-- #fr --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>FR-1: suggest_survey_mappings called before create_survey_mapping (not manual-first)</p></li>
+        <li data-type="taskItem" data-checked="false"><p>FR-2: Debug checklist for "letter reads as generic" present</p></li>
+      </ul>
+      <h2>Non-Functional Requirements <!-- #nfr --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>NFR-1: metadataField snake_case convention noted with examples</p></li>
+      </ul>
+
+  - id: EX-007
+    type: execution
+    title: "EX-007 · Verify draft/update/generate/preview issue tools documented"
+    statusGroup: "Execution"
+    priority: HIGH
+    tags: [newsletter-skill, sdd, execution]
+    epic_ref: EP-004
+    north_star_ref: NS-001
+    content: |
+      <pre><code class="language-yaml">
+      spec_id: SPEC-NL-EX-007
+      title: Verify draft/update/generate/preview issue tools documented
+      spec_type: algorithm
+      version: 1.0.0
+      status: ACTIVE
+      column: execution
+      epic_ref: EP-004
+      north_star_ref: NS-001
+      validation_ref: VA-005
+      </code></pre>
+      <h3>Implementation Files <!-- #impl --></h3>
+      <ul>
+        <li><code>skills/newsletters/SKILL.md</code></li>
+      </ul>
+      <h2>Acceptance Criteria <!-- #ac --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>draft_newsletter_issue documented with subject, contentHtml, topicsCovered, contextSummary</p></li>
+        <li data-type="taskItem" data-checked="false"><p>update_newsletter_issue append vs replace guidance present</p></li>
+        <li data-type="taskItem" data-checked="false"><p>generate_newsletter_issue with customPrompt documented</p></li>
+        <li data-type="taskItem" data-checked="false"><p>preview_personalized_newsletter documented as safe (no send, use anytime)</p></li>
+        <li data-type="taskItem" data-checked="false"><p>send_newsletter_issue marked irreversible with HIL gate</p></li>
+        <li data-type="taskItem" data-checked="false"><p>list_newsletter_issues documented</p></li>
+      </ul>
+      <h2>Functional Requirements <!-- #fr --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>FR-1: "Don&apos;t call draft when already on issue editor" rule in update_newsletter_issue section</p></li>
+      </ul>
+      <h2>Non-Functional Requirements <!-- #nfr --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>NFR-1: email-safe HTML subset table present (what works in email vs platform-only)</p></li>
+      </ul>
+
+  - id: EX-008
+    type: execution
+    title: "EX-008 · Verify reply threading settings and billing modes documented"
+    statusGroup: "Execution"
+    priority: MEDIUM
+    tags: [newsletter-skill, sdd, execution]
+    epic_ref: EP-005
+    north_star_ref: NS-001
+    content: |
+      <pre><code class="language-yaml">
+      spec_id: SPEC-NL-EX-008
+      title: Verify reply threading settings and billing modes documented
+      spec_type: algorithm
+      version: 1.0.0
+      status: ACTIVE
+      column: execution
+      epic_ref: EP-005
+      north_star_ref: NS-001
+      validation_ref: VA-005
+      </code></pre>
+      <h3>Implementation Files <!-- #impl --></h3>
+      <ul>
+        <li><code>skills/newsletters/SKILL.md</code></li>
+      </ul>
+      <h2>Acceptance Criteria <!-- #ac --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>private_thread_enabled field and unique Reply-To addressing explained</p></li>
+        <li data-type="taskItem" data-checked="false"><p>SUBSCRIBER vs DATASPHERE_POOL tradeoffs explained</p></li>
+        <li data-type="taskItem" data-checked="false"><p>DATASPHERE_POOL capacity requirement noted</p></li>
+        <li data-type="taskItem" data-checked="false"><p>Group chat routing behavior described</p></li>
+        <li data-type="taskItem" data-checked="false"><p>Reply threading section is under update_newsletter (set after creation)</p></li>
+      </ul>
+      <h2>Functional Requirements <!-- #fr --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>FR-1: Reply threading is enabled via update_newsletter, not create_newsletter</p></li>
+      </ul>
+      <h2>Non-Functional Requirements <!-- #nfr --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>NFR-1: Billing mode error pattern in error table</p></li>
+      </ul>
+
+  - id: EX-009
+    type: execution
+    title: "EX-009 · Verify dev testing section is Windows-native and covers full flow"
+    statusGroup: "Execution"
+    priority: HIGH
+    tags: [newsletter-skill, sdd, execution]
+    epic_ref: EP-006
+    north_star_ref: NS-001
+    content: |
+      <pre><code class="language-yaml">
+      spec_id: SPEC-NL-EX-009
+      title: Verify dev testing section is Windows-native and covers full flow
+      spec_type: algorithm
+      version: 1.0.0
+      status: ACTIVE
+      column: execution
+      epic_ref: EP-006
+      north_star_ref: NS-001
+      validation_ref: VA-006
+      </code></pre>
+      <h3>Implementation Files <!-- #impl --></h3>
+      <ul>
+        <li><code>skills/newsletters/SKILL.md</code></li>
+      </ul>
+      <h2>Acceptance Criteria <!-- #ac --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>DAI_LOCAL_KEY documented for dev use</p></li>
+        <li data-type="taskItem" data-checked="false"><p>PowerShell Invoke-RestMethod pattern for JSON body via $env:TEMP documented</p></li>
+        <li data-type="taskItem" data-checked="false"><p>No bash-only patterns (/dev/null, /tmp, export VAR=) in dev section</p></li>
+        <li data-type="taskItem" data-checked="false"><p>E2E playwright test command documented</p></li>
+        <li data-type="taskItem" data-checked="false"><p>Dev vs prod checklist (never send to real emails from dev) present</p></li>
+        <li data-type="taskItem" data-checked="false"><p>Full dev flow: create newsletter, add subscriber, preview -- all steps present</p></li>
+      </ul>
+      <h2>Functional Requirements <!-- #fr --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>FR-1: PowerShell Out-File -Encoding utf8 pattern for JSON temp files</p></li>
+      </ul>
+      <h2>Non-Functional Requirements <!-- #nfr --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>NFR-1: localhost:3000 as the local base URL (not 5173)</p></li>
+      </ul>
+
+  - id: EX-010
+    type: execution
+    title: "EX-010 · Update surveys/SKILL.md with missing tools"
+    statusGroup: "Execution"
+    priority: MEDIUM
+    tags: [newsletter-skill, sdd, execution]
+    epic_ref: EP-006
+    north_star_ref: NS-001
+    content: |
+      <pre><code class="language-yaml">
+      spec_id: SPEC-NL-EX-010
+      title: Update surveys/SKILL.md with missing tools
+      spec_type: algorithm
+      version: 1.0.0
+      status: ACTIVE
+      column: execution
+      epic_ref: EP-006
+      north_star_ref: NS-001
+      validation_ref: VA-006
+      </code></pre>
+      <h3>Implementation Files <!-- #impl --></h3>
+      <ul>
+        <li><code>skills/surveys/SKILL.md</code></li>
+      </ul>
+      <h2>Acceptance Criteria <!-- #ac --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>update_survey and update_survey_question added to surveys/SKILL.md</p></li>
+        <li data-type="taskItem" data-checked="false"><p>delete_survey_question added</p></li>
+        <li data-type="taskItem" data-checked="false"><p>reorder_survey_questions added</p></li>
+        <li data-type="taskItem" data-checked="false"><p>get_survey_analytics added</p></li>
+        <li data-type="taskItem" data-checked="false"><p>export_survey_responses added with csv/json format options</p></li>
+        <li data-type="taskItem" data-checked="false"><p>dai-sync: skip header present on surveys/SKILL.md</p></li>
+      </ul>
+      <h2>Functional Requirements <!-- #fr --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>FR-1: surveys/SKILL.md endpoints confirmed against live MCP schema</p></li>
+      </ul>
+      <h2>Non-Functional Requirements <!-- #nfr --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>NFR-1: surveys/SKILL.md stays under 200 lines</p></li>
+      </ul>
+
+  # ── VALIDATION ───────────────────────────────────────────────────────────
+
+  - id: VA-001
+    type: validation
+    title: "VA-001 · Validate EX-001 and EX-002 -- newsletter create and update fields"
+    statusGroup: "Validation"
+    priority: HIGH
+    tags: [newsletter-skill, sdd, validation]
+    epic_ref: EP-001
+    north_star_ref: NS-001
+    content: |
+      <pre><code class="language-yaml">
+      spec_id: SPEC-NL-VA-001
+      title: Validate EX-001 and EX-002 -- newsletter create and update fields
+      spec_type: test-plan
+      version: 1.0.0
+      status: ACTIVE
+      column: validation
+      execution_ref: EX-001
+      epic_ref: EP-001
+      north_star_ref: NS-001
+      </code></pre>
+      <h2>Validation Scope <!-- #vs --></h2>
+      <p>Verifies EX-001 (create_newsletter fields) and EX-002 (update_newsletter all settings).</p>
+      <h2>Acceptance Criteria <!-- #ac --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>Cross-check newsletters/SKILL.md create_newsletter section against MCP schema: all 10 fields present</p></li>
+        <li data-type="taskItem" data-checked="false"><p>Cross-check update_newsletter section: private_thread_enabled, billing_mode, planModeId, taskStatusFilter, contextWindowDays, globalContext all present</p></li>
+        <li data-type="taskItem" data-checked="false"><p>Settings reference table has all 15 update_newsletter fields</p></li>
+        <li data-type="taskItem" data-checked="false"><p>Planner wiring pattern section present and accurate</p></li>
+      </ul>
+      <h2>Functional Requirements <!-- #fr --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>FR-1: API reference table endpoints match live MCP schema paths</p></li>
+      </ul>
+      <h2>Non-Functional Requirements <!-- #nfr --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>NFR-1: No fields from MCP schema missing from the skill</p></li>
+      </ul>
+      <h2>Evidence <!-- #ev --></h2>
+      <p>Read newsletters/SKILL.md section 1 and 2, compare field-by-field against MCP schema. Record any discrepancies.</p>
+
+  - id: VA-002
+    type: validation
+    title: "VA-002 · Validate EP-001 -- core newsletter configuration Epic"
+    statusGroup: "Validation"
+    priority: HIGH
+    tags: [newsletter-skill, sdd, validation]
+    epic_ref: EP-001
+    north_star_ref: NS-001
+    content: |
+      <pre><code class="language-yaml">
+      spec_id: SPEC-NL-VA-002
+      title: Validate EP-001 -- core newsletter configuration Epic
+      spec_type: test-plan
+      version: 1.0.0
+      status: ACTIVE
+      column: validation
+      execution_ref: EX-002
+      epic_ref: EP-001
+      north_star_ref: NS-001
+      </code></pre>
+      <h2>Validation Scope</h2>
+      <p>Verifies EP-001 Epic acceptance criteria are met.</p>
+      <h2>Acceptance Criteria <!-- #ac --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>EP-001 AC: create_newsletter has all 10 fields with correct types and defaults -- verified</p></li>
+        <li data-type="taskItem" data-checked="false"><p>EP-001 AC: update_newsletter has all 15 fields including 6 advanced fields -- verified</p></li>
+        <li data-type="taskItem" data-checked="false"><p>EP-001 AC: Settings table covers all 6 schedule types and 3 personalization modes -- verified</p></li>
+      </ul>
+      <h2>Functional Requirements <!-- #fr --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>FR-1: All 3 systemInstructions voice templates present</p></li>
+      </ul>
+      <h2>Non-Functional Requirements <!-- #nfr --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>NFR-1: API mount note prominent in reference table</p></li>
+      </ul>
+      <h2>Evidence <!-- #ev --></h2>
+      <p>Read newsletters/SKILL.md sections 1 and 2. Count fields. Verify against MCP schema output.</p>
+
+  - id: VA-003
+    type: validation
+    title: "VA-003 · Validate EP-002 -- subscriber management Epic"
+    statusGroup: "Validation"
+    priority: HIGH
+    tags: [newsletter-skill, sdd, validation]
+    epic_ref: EP-002
+    north_star_ref: NS-001
+    content: |
+      <pre><code class="language-yaml">
+      spec_id: SPEC-NL-VA-003
+      title: Validate EP-002 -- subscriber management Epic
+      spec_type: test-plan
+      version: 1.0.0
+      status: ACTIVE
+      column: validation
+      execution_ref: EX-003
+      epic_ref: EP-002
+      north_star_ref: NS-001
+      </code></pre>
+      <h2>Validation Scope</h2>
+      <p>Verifies EP-002 subscriber management Epic acceptance criteria.</p>
+      <h2>Acceptance Criteria <!-- #ac --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>add_newsletter_subscriber: all 5 fields documented</p></li>
+        <li data-type="taskItem" data-checked="false"><p>All 4 subscriber status meanings present</p></li>
+        <li data-type="taskItem" data-checked="false"><p>get_subscriber_profile and submit_subscriber_answers documented</p></li>
+        <li data-type="taskItem" data-checked="false"><p>get_subscriber_journal documented</p></li>
+        <li data-type="taskItem" data-checked="false"><p>Admin bulk URL present</p></li>
+      </ul>
+      <h2>Functional Requirements <!-- #fr --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>FR-1: Two subscribe paths clearly distinguished</p></li>
+      </ul>
+      <h2>Non-Functional Requirements <!-- #nfr --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>NFR-1: UNSUBSCRIBED consent warning present</p></li>
+      </ul>
+      <h2>Evidence <!-- #ev --></h2>
+      <p>Read newsletters/SKILL.md section 3. Verify each field and status value against MCP schema skillDescriptions.</p>
+
+  - id: VA-004
+    type: validation
+    title: "VA-004 · Validate EP-003 -- survey-to-newsletter personalization pipeline"
+    statusGroup: "Validation"
+    priority: HIGH
+    tags: [newsletter-skill, sdd, validation]
+    epic_ref: EP-003
+    north_star_ref: NS-001
+    content: |
+      <pre><code class="language-yaml">
+      spec_id: SPEC-NL-VA-004
+      title: Validate EP-003 -- survey-to-newsletter personalization pipeline
+      spec_type: test-plan
+      version: 1.0.0
+      status: ACTIVE
+      column: validation
+      execution_ref: EX-005
+      epic_ref: EP-003
+      north_star_ref: NS-001
+      </code></pre>
+      <h2>Validation Scope</h2>
+      <p>Verifies EP-003 survey/form + newsletter wiring Epic acceptance criteria.</p>
+      <h2>Acceptance Criteria <!-- #ac --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>All 9 answer formats in table with CHECKBOX/allowMultiple CRITICAL note</p></li>
+        <li data-type="taskItem" data-checked="false"><p>update_survey_question, delete_survey_question, reorder_survey_questions all present</p></li>
+        <li data-type="taskItem" data-checked="false"><p>get_survey_analytics and export_survey_responses present</p></li>
+        <li data-type="taskItem" data-checked="false"><p>link_survey_to_newsletter 3 effects explained</p></li>
+        <li data-type="taskItem" data-checked="false"><p>All 5 mappingType values documented</p></li>
+        <li data-type="taskItem" data-checked="false"><p>Personalization verification checklist present (5 items)</p></li>
+        <li data-type="taskItem" data-checked="false"><p>surveys/SKILL.md has dai-sync: skip and new tools</p></li>
+      </ul>
+      <h2>Functional Requirements <!-- #fr --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>FR-1: suggest_survey_mappings is the primary path</p></li>
+      </ul>
+      <h2>Non-Functional Requirements <!-- #nfr --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>NFR-1: choices format CRITICAL note in add_survey_question section</p></li>
+      </ul>
+      <h2>Evidence <!-- #ev --></h2>
+      <p>Read newsletters/SKILL.md sections 4 and 5. Read surveys/SKILL.md. Verify against MCP schema.</p>
+
+  - id: VA-005
+    type: validation
+    title: "VA-005 · Validate EP-004 and EP-005 -- drafts and reply threading"
+    statusGroup: "Validation"
+    priority: HIGH
+    tags: [newsletter-skill, sdd, validation]
+    epic_ref: EP-004
+    north_star_ref: NS-001
+    content: |
+      <pre><code class="language-yaml">
+      spec_id: SPEC-NL-VA-005
+      title: Validate EP-004 and EP-005 -- drafts and reply threading
+      spec_type: test-plan
+      version: 1.0.0
+      status: ACTIVE
+      column: validation
+      execution_ref: EX-007
+      epic_ref: EP-004
+      north_star_ref: NS-001
+      </code></pre>
+      <h2>Validation Scope</h2>
+      <p>Verifies EP-004 (draft management) and EP-005 (reply threading) Epic acceptance criteria.</p>
+      <h2>Acceptance Criteria <!-- #ac --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>draft_newsletter_issue vs update_newsletter_issue clearly distinguished</p></li>
+        <li data-type="taskItem" data-checked="false"><p>Append vs replace guidance present for update_newsletter_issue</p></li>
+        <li data-type="taskItem" data-checked="false"><p>send_newsletter_issue marked irreversible with HIL gate</p></li>
+        <li data-type="taskItem" data-checked="false"><p>private_thread_enabled + both billing_mode values documented</p></li>
+        <li data-type="taskItem" data-checked="false"><p>Email-safe HTML subset table present</p></li>
+      </ul>
+      <h2>Functional Requirements <!-- #fr --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>FR-1: Don&apos;t-call-draft-when-on-editor rule present</p></li>
+        <li data-type="taskItem" data-checked="false"><p>FR-2: Reply threading enabled via update_newsletter (not create)</p></li>
+      </ul>
+      <h2>Non-Functional Requirements <!-- #nfr --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>NFR-1: Capacity requirement for DATASPHERE_POOL noted</p></li>
+      </ul>
+      <h2>Evidence <!-- #ev --></h2>
+      <p>Read newsletters/SKILL.md sections 5, 6, and 7. Verify draft tools, send gate, and reply threading fields.</p>
+
+  - id: VA-006
+    type: validation
+    title: "VA-006 · Validate EP-006 -- dev testing and surveys/SKILL.md update"
+    statusGroup: "Validation"
+    priority: HIGH
+    tags: [newsletter-skill, sdd, validation]
+    epic_ref: EP-006
+    north_star_ref: NS-001
+    content: |
+      <pre><code class="language-yaml">
+      spec_id: SPEC-NL-VA-006
+      title: Validate EP-006 -- dev testing and surveys/SKILL.md update
+      spec_type: test-plan
+      version: 1.0.0
+      status: ACTIVE
+      column: validation
+      execution_ref: EX-009
+      epic_ref: EP-006
+      north_star_ref: NS-001
+      </code></pre>
+      <h2>Validation Scope</h2>
+      <p>Verifies EP-006 dev testing and surveys/SKILL.md update Epic acceptance criteria.</p>
+      <h2>Acceptance Criteria <!-- #ac --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>DAI_LOCAL_KEY referenced for dev use</p></li>
+        <li data-type="taskItem" data-checked="false"><p>PowerShell Invoke-RestMethod pattern for JSON body present</p></li>
+        <li data-type="taskItem" data-checked="false"><p>No bash-only patterns in dev section (/dev/null, /tmp, export)</p></li>
+        <li data-type="taskItem" data-checked="false"><p>E2E playwright test command present</p></li>
+        <li data-type="taskItem" data-checked="false"><p>Dev vs prod checklist present</p></li>
+        <li data-type="taskItem" data-checked="false"><p>surveys/SKILL.md has 5 new tools + dai-sync: skip header</p></li>
+      </ul>
+      <h2>Functional Requirements <!-- #fr --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>FR-1: $env:TEMP pattern documented (Windows-safe temp files)</p></li>
+      </ul>
+      <h2>Non-Functional Requirements <!-- #nfr --></h2>
+      <ul data-type="taskList">
+        <li data-type="taskItem" data-checked="false"><p>NFR-1: localhost:3000 as local base URL</p></li>
+      </ul>
+      <h2>Evidence <!-- #ev --></h2>
+      <p>Read newsletters/SKILL.md dev section. Read surveys/SKILL.md. Verify Windows-safe patterns and new tools.</p>

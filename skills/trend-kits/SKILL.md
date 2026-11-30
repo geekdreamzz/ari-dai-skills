@@ -210,6 +210,29 @@ locally and upload to prod the final media kit itself once it's composed." Full 
   comes back thin), the Short swap, the carousel and the kit page, all to prod. `run.mjs post` stays the owner's go.
 - New personas' names go to the owner before they are seated on prod (`scripts/local-voice/seat-personas.mjs`).
 
+## Shorts safe window (GOV-073, owner 2026-10-25)
+"a lot of times the top content highlight reels get cut off... add better guardrails": on any 9:16 cut, bubbles, panes, title
+cards, name tags and the last screen's QR card stay inside the Shorts safe window (M38 VERTICAL_SAFE: top 270, bottom 672, left 65,
+right 140 on 1080x1920) - clear of the status bar and search icons, the title/channel/share block, and the like/comment rail.
+comic-episode.ts refuses any box outside it (also in --check); lay comics out with scripts/ide-driver/comic-safe.cjs (the spec
+makers require it); label-panel.py clamps tags; cta-card.py places the QR card inside. Never hand-place text at y < 14% of the
+height or below 65%.
+
+## The thumbnail (GOV-074, owner 2026-10-26)
+"your thumbnails kinda suck you can maybe ai gen them with latest image model": the kit's template thumbnail is the title slide's words.
+Make three: an AI background from the local model (Project 3035 `make_plate.py --aspect 16:9 --seeds 3`, no people, dark space for the
+hook), the real subject + logos on top, a 2-5 word hook (`scripts/ide-driver/thumbnail.py <spec> <out>` refuses anything that will
+not read at phone size). Look at all three full size and at 160 px, copy the best to `$WORK/thumbnail.jpg`, then
+`run.mjs verdict thumbnail pass <which and why>`; ship swaps it in, post refuses without the verdict.
+
+## The long-form comic (GOV-075, owner 2026-10-26)
+"make the long form also render as a comic... add support for this form factor and theme": a themed comic kit's long video is the long
+cut of the same story (20-30 panels, 3-6 min, every confirmed item, one pane per fact). Write the story with both cuts (the Short's ~9
+panels, the long's 20-30), build both episode specs, then `WORK=$WORK bash scripts/ide-driver/comic-long.sh <episode-long.json> <slug>`:
+the comic pipeline renders it, comic-strip.py lays it out as a 16:9 comic-page strip, and $WORK/long is staged. Read
+$WORK/long/frames/sheet.jpg, write the video verdict; `run.mjs ship` swaps it into the kit (swap-long.py) - the render job still feeds
+the kit (render the deck as usual; its slideshow is replaced). Anime motion (lip sync) stays off until it passes LS1 again.
+
 ## What never happens
 - No verdict written without looking. No publish while a required verdict is missing or failed. No vendor or model names in copy.
 - No dev or localhost link in anything published. No sensitive-class story auto-published. No post from any account but Faceless.

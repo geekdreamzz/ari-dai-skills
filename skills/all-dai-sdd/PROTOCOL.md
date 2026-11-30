@@ -60,7 +60,39 @@ To author an item: copy the tier's template, fill every `_TODO_` section (no emp
 | **Template gate** | every `--advance` | a required section or front-matter key for the item's tier is missing (`verifyV2Template`) | `loop.mjs --advance <id>` |
 | **Chain gate** | every `--advance` + full-board sweep | `parent_uuid` is missing, dangling, or points at the wrong parent tier; duplicates; uncited artifacts | `loop.mjs --trace-audit` |
 | **Review gate** | before the Ralph loop runs | the board has not been human-approved (`--request-review` → `--greenlight`) | `loop.mjs --greenlight` |
+| **Hardening gate** | `--next` at 100% + every `git commit` | no `specs/<slug>/hardening.manifest.json`, an invariant without a guard that names it and scans a protected path, a touched directory neither protected nor waived, or a red guard at the current board state ([`hardening.mjs`](hardening.mjs)); at commit, [`sdd-guard-gate.mjs`](sdd-guard-gate.mjs) runs the guards whose protected paths are staged | `loop.mjs --harden` / `--harden-check`, `sdd-guard-gate.mjs --staged` |
+| **Anti-rubber-stamp gate** | every VC/VA `--advance`, after the validation commands | **default `enforce`** (SOP since 2026-09-02): the VC has no `red_proof_command`, its guard stays green under the declared mutation, a cap readback never engages (<25%) or has no headroom (>95%), a cited guard is contract-only / mocks the unit under test, or a checklist tick is not traced to a `--check-item` record whose concrete values reproduce in the gate's own run (`review-gate.mjs`, four checks). `--review-gate soft|off` is an explicit, logged opt-out | `loop.mjs --review <id> [--no-run]` |
 | **Commit gate** | every `git commit` | an **enforced** initiative has feature code staged with no task in-progress ([`sdd-commit-gate.sh`](sdd-commit-gate.sh)) | — |
+
+### Standard operating procedure — adversarial review + file what you find
+
+These are not per-initiative options; they are how every board runs:
+
+1. **Every VC tick is re-derived, never trusted.** `--check-item` is the only sanctioned tick.
+   At `--advance` the review gate (default `enforce`) re-runs the validation commands itself and
+   requires every ticked box to trace to a `[CHECK-ITEM n/N]` record whose concrete values
+   (hashes, counts, paths, "N passed", HTTP statuses) reproduce in that fresh run. A ticked box
+   with no record, a hand-edited tick, one run pasted under two boxes, an `/api/...` path no
+   command touched, or prose with no value is an **issue** and the item does not move.
+2. **Every guard must have been seen red.** A VC declares `red_proof_command:` /
+   `red_proof_files:` (`--declare-red-proof`); the gate mutates, requires red, byte-restores,
+   requires green. A guard never seen red proves nothing.
+3. **Supervisors do live readbacks, not existence checks.** Drive the real endpoint, read the DB
+   row, open the screenshot. The gate proves a guard CAN fail — it does not prove the guard
+   covers the real code path. `node loop.mjs --review <id> [--no-run]` is the sweep command.
+4. **Findings become tickets, immediately.** Anything found outside the current item — by the
+   worker, the supervisor, UAT, or a stakeholder — is filed with `--intake` (never fixed
+   silently, never deferred to "a follow-on initiative"), lands as an `IN-NNN` card, and is
+   triaged (`--triage INT-NNN --target-type TK --validation-kind <ui|api|data>`) into a TK+VC
+   pair the loop works autonomously. `--next` returns `awaiting-triage` until the queue is empty;
+   a board is not complete while intake is pending. The Ralph worker prompt carries this as
+   rule 5d.
+5. **Priority beats filing order** (owner ruling 2026-09-03, VC-053). The sequencer serves open items by priority band
+   (`critical > high > normal > low`, then key number), read from `priority:` front matter or
+   inherited down the parent chain (`intake_priority:` set at triage is the default). Set it with
+   `--prioritize <KEY> --priority <band>`; inspect the order with `--priorities`. Repairs to
+   all-dai-sdd itself (gate false positives, worker hangs, command-extraction holes) are
+   legitimately `critical` — a broken loop blocks every ticket queued behind it.
 
 ### The commit gate — code must trace to a task
 
@@ -110,7 +142,7 @@ non-zero on any ghost (dangling ref, broken chain, uncited artifact, missing sta
 ## The loop, start to finish
 
 ```bash
-node loop.mjs --scaffold-v2 <slug> --name "<Initiative>"   # 10-tier board (soft by default)
+node loop.mjs --scaffold-v2 <slug> --name "<Initiative>"   # 10-tier board (reviewGate: enforce by default)
 # author IN→AR from templates/columns/*, then:
 node loop.mjs --stamp-uuids
 node loop.mjs --trace-audit            # chain + template + citation sweep (must be clean)
@@ -119,4 +151,9 @@ node loop.mjs --greenlight             # HUMAN go-ahead — only now does work s
 node loop.mjs --next                   # serve the next VC with its full parent chain
 # ...implement against the in-progress task; commit gate keeps code traced...
 node loop.mjs --advance <id>           # template + chain gates verify before it moves
+# ...at 100%: --regress, --retro, then HARDEN before the close-out page...
+node loop.mjs --harden                 # assess the AR-cited surface -> specs/<slug>/hardening.manifest.json
+#   declare HG-NNN invariants (component | pattern | convention) -> protects[] -> guard test + redProof
+node loop.mjs --harden-check           # verify + run every guard; --next refuses `complete` until green
+node .claude/skills/all-dai-sdd/sdd-guard-gate.mjs --staged   # what pre-commit [7c] runs forever after
 ```

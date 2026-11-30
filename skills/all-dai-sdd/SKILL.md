@@ -6,9 +6,11 @@ Drive feature implementation from a living spec hosted on Dataspheres AI. Seven-
 > is authored from a canonical template in [`templates/columns/`](templates/columns/); the required
 > structure is checked by `verifyV2Template` at `--advance`, the dependency chain by `--trace-audit`,
 > and (when a host repo wires it) the code↔task link by [`sdd-commit-gate.sh`](sdd-commit-gate.sh).
-> Enforcement is **opt-in**: boards default to `soft` (warn-only); set `"enforce": true` on an
-> initiative in `.sdd-state.json` to make the commit gate **block** feature code committed with
-> no in-progress task.
+> The **anti-rubber-stamp review gate is ON by default** (`reviewGate: enforce` — red proof executed,
+> engagement ratio, guard anatomy, checklist integrity; `--review-gate soft|off` is an explicit opt-out)
+> and **filing findings as intake is SOP** (worker rule 5d, supervisor protocol in PROTOCOL.md).
+> Only the *commit* gate is opt-in: set `"enforce": true` on an initiative in `.sdd-state.json` to make
+> it **block** feature code committed with no in-progress task.
 
 ---
 
@@ -78,6 +80,74 @@ node loop.mjs --scaffold-v2 <slug> --name "<Initiative Name>"
 **The UUID chain (machine-gated, not doctrine):** every item except `IN` MUST carry `parent_uuid:` front matter resolving to a live item of the EXACT parent tier (`RS→IN, PC→RS, VP→PC, SS→VP, DO→SS, EP→DO, TK→EP, VC→TK, AR→VC`). `uuid:` is the item's own board id — run `--stamp-uuids` after creating items. `--advance` fails on a missing/dangling/wrong-tier parent. `--trace-audit` sweeps the whole board for ghosts (duplicates, dangling refs, broken chains, uncited artifacts, missing stamps) and exits non-zero on any.
 
 **Column templates are advance gates** — each tier has required sections (`verifyV2Template`): IN needs the verbatim Origin Prompt blockquote; RS needs Search Results/Sources/Codebase Context/Synthesis; PC needs Problem Statement + Customer Segment; VP needs Value Proposition + Why Worth Solving; SS needs FR/NFR/Artifacts Needed; DO needs Success Metrics + Final Outcomes; EP needs Milestone/Scope/Task Checklist; TK needs Steps/Files/AC; VC needs typed Acceptance Criteria + `validation_kind` + commands; AR needs Citations.
+
+**ANTI-DRIFT LAYER (owner ruling 2026-08-28) — anchor claims + ephemeral protocol gates.**
+Every chain hop is a paraphrase, and paraphrase regresses to model priors: quantified, sourced
+research findings decay into generic best-practice slop by TK time. Two mechanisms stop it:
+
+1. **Anchor claims (anchorGate).** RS items declare load-bearing findings as tracked lines
+   `RC-n: <quantified claim + source>` under an `Anchor Claims` section. `--trace-audit`
+   fails any declared RC not referenced (literal `RC-n` token) by a downstream SS/DO/EP/TK/VC
+   or intake item, and not listed under `Rejected Claims` with a reason. Claims die by
+   decision, never by paraphrase. Armed per initiative via `anchorGate: true` in
+   `.sdd-state.json` (scaffold-v2 arms it for every new board). The Rejected Claims split
+   matches the HEADING form only (`>Rejected Claims<`) so prose mentions cannot truncate the scan.
+
+2. **Ephemeral protocol gates (protocolSuite / protocolManifest).** An initiative may bind its
+   FR/NFR/RC principles to the exact code files that could violate them: a runnable gate suite
+   (`iState.protocolSuite` — executed before EVERY `--advance`; red protocols block all
+   progress mid-flight, stricter than end-of-chain validation) plus a manifest
+   (`iState.protocolManifest`) whose entries support `pending` gates with machine-checked
+   arming conditions (a pending gate whose target arrives unarmed FAILS the meta-gate).
+   **Graduation:** the board cannot reach `complete` while any manifest protocol lacks a
+   `disposition`: `graduate: <permanent home>` (promoted to the repo guard wall for future
+   contributions), `retire: <why construction-only>`, or `absorb: <graduated gate that covers
+   it>`. `--next` returns `protocols-undispositioned` until every gate has been decided.
+   Reference implementation: intent-routing-scale (protocols.manifest.json +
+   router-protocol-gates.test.ts).
+
+**HARDENING LAYER (owner concept 2026-09-02) — after 100% validation, make it stay landed.**
+Validation proves the work landed ONCE. Hardening answers the owner's question: *what
+components, patterns or conventions did this board centralize that can never be broken again,
+and which directories could break them?* It is a close-out phase, machine-gated in `--next`
+between the retro and the next-steps page, shared by every initiative:
+
+| Step | Command | What it does |
+|---|---|---|
+| Assess | `node loop.mjs --harden --initiative <slug>` | Collects every AR-cited code file, groups by directory, counts production importers (`centralized` = >=3) and lists the tests that already mention each file. Scaffolds `specs/<slug>/hardening.manifest.json` from `templates/hardening.manifest.json` (re-runs refresh `surface` only; declared invariants are kept). |
+| Declare | edit the manifest | One `invariants[]` entry per component / pattern / convention: `{id: HG-NNN, kind, name, statement (>=40 chars: what can never be broken, and by whom), protects: [dir/file globs], guard: <test file that contains the literal HG-NNN AND names a protected path>, guardCommand, source: VC/TK/IN/INT-NNN, redProof (>=40 chars: the mutation you applied that turned the guard red)}`. Every `surface[]` directory must be covered by some invariant or listed in `waived[]` BY NAME with a `why` (>=30 chars). Placeholders in `<...>` are rejected. Prefer extending an existing guard over a parallel one — one wall per concern. |
+| Verify | `node loop.mjs --harden-check --initiative <slug>` (`--no-run` = structure only, never satisfies `--next`) | Runs every check above and executes every `guardCommand`; writes `initiatives[slug].hardening = {checkedAt, pass, boardDone, boardTotal, guards}` to `.sdd-state.json`. |
+| Gate | `node loop.mjs --next` at 100% | returns `hardening-pending` (no manifest) or `hardening-unverified` (never checked / failed / board or manifest changed since the last pass) BEFORE the next-steps page and `complete`. |
+| Enforce | `node .claude/skills/all-dai-sdd/sdd-guard-gate.mjs --staged` (pre-commit step **[7c]**), `--all` (CI / regression wall), `--list` | Reads EVERY initiative's manifest from `.sdd-state.json` — a graduated invariant is permanent, it does not retire with its board — and runs the guard of each invariant whose protected path is staged. Red = "fix the change, never the guard". |
+
+Reference implementation: `specs/context-ledger/hardening.manifest.json` (HG-001 fan-out ledger
+pattern, HG-002 memory-board idempotency component; both guards carry `@hardening HG-NNN` in
+their header and a recorded red proof). The hand-coded pre-commit step [7b] (router protocol
+gates) is the ancestor of this layer; new invariants go in a manifest, not in the shell script.
+
+**ANTI-RUBBER-STAMP GATE (owner ruling 2026-09-02) — a green run proves the guard passed, not that it CAN fail.**
+The supervisor had passed eight Done VCs on green test output; an adversarial re-read found two
+guards that could not fail for the reason they claimed (VC-006: "under 24K tokens" held at 2,045
+because the 500-char cap did all the work and the budget walk never ran; VC-004: "under 12K" held
+at 11,823 for a fixture with no history, against a cap the code never enforced). `review-gate.mjs`
+makes those shapes machine-visible and runs inside every VC/VA `--advance`, after the validation
+commands, before the evidence gates:
+
+| Check | What it does | Fails when |
+|---|---|---|
+| **Red proof (executed)** | The VC declares `red_proof_command:` (a mutation of the code under test) and `red_proof_files:` (what it touches). The gate snapshots those files byte-for-byte, runs the mutation, re-runs every validation command and REQUIRES at least one to go red, restores the bytes, and re-runs green. Author mutations with `node .claude/skills/all-dai-sdd/mutate.mjs <file> --find "<literal>" --replace "<literal>"` (exits 1 when the needle is absent — a no-op mutation cannot pass). | no `red_proof_command`; the guard stays green under the mutation (vacuous); the mutation changed none of the declared files; the tree is red after restore |
+| **Engagement ratio** | Every `<measured> [unit] (cap\|budget\|max\|limit N)` readback in the validation output is parsed per CAP. A cap counts as engaged when some readback on it crossed the line (`raw=48160 -> built=23914 (budget 24000)`) or landed exactly on it (truncation: `500 chars (cap 500)`). | a cap with NO engaged readback whose best ratio is <25% (never exercised) → issue; >95% (fixture merely fits) → warning. `engagement_waiver: <why>` downgrades the issue to a recorded warning |
+| **Guard anatomy** | The test files named in the validation commands are scanned: an `it()` whose every `expect()` targets a `readFileSync`'d source string is contract-only; `vi.mock()`/`jest.mock()` paths are resolved against the parent TK's cited files. | every test is contract-only (nothing executes the code path); the unit under test is mocked |
+
+Modes per initiative, `initiatives[slug].reviewGate` in `.sdd-state.json` (`node loop.mjs --review-gate off|soft|enforce --initiative <slug>`):
+`enforce` is the **default** (SOP, owner ruling 2026-09-02 — anti-rubber-stamping is not a per-initiative
+opt-in): it blocks with `gateStop('review-gate')` and exit 1 (the
+failure log carries the fix: declare the red proof, add a fixture that crosses the cap, or replace
+contract-only assertions with a behavioral one). `soft` (explicit opt-out) prepends a
+`[review-gate: soft] …` summary with every issue/warning to the advance evidence and lets the item
+through; `off` skips the review. `node loop.mjs --review <VC-id> [--no-run]` runs
+the same review standalone (exit 1 on issues) for supervisor sweeps. The gate's own guard is
+`src/shared/__tests__/review-gate.test.ts`, which replays both real misses verbatim.
 
 **Authoring pitfalls — hard-won, check BEFORE creating items (each cost a real debugging cycle):**
 
@@ -486,6 +556,8 @@ This mode runs **immediately and autonomously** — no user confirmation, no ski
 6. Publish the page as `status: PUBLISHED`, `isInternal: true`, slug `<initiative>-next-steps`
 7. Output the page URL to the user
 
+**Close-out order on v2 boards (each is a `--next` status until satisfied):** `regress-required` → `retro-pending` → `hardening-pending` / `hardening-unverified` → next-steps page (`next-steps-drift` / generate) → `protocols-undispositioned` → `complete`. Hardening (assess → declare → `--harden-check`) runs BEFORE the page so the close-out page can list the invariants that now guard the work.
+
 **This gate exists because:** 100% Done without a summary page means the work is invisible to stakeholders. Every completed initiative MUST have a human-readable close-out page.
 
 **Failure mode this prevents:** Claude advances all 61 tasks to Done, posts evidence, and stops — leaving the user with no summary of what was built, what's verified, and what still needs manual testing.
@@ -800,6 +872,18 @@ node loop.mjs --triage INT-001 --target-ref EP-002
 node loop.mjs --intake-status
 node loop.mjs --intake-status --pending-only
 ```
+
+**Priority order — filing order never dictates service order (owner ruling 2026-09-03, VC-053):**
+```bash
+node loop.mjs --priorities --initiative <slug>                      # open VC/TK/AR grouped into bands + the exact serve order
+node loop.mjs --prioritize TK-045 --priority critical --initiative <slug>   # critical | high | normal | low; reads the front matter back
+```
+`--next` sorts open items by band first (`critical > high > normal > low`), then by key number.
+Priority is read from a `priority:` front-matter line; an item without one inherits its parent's
+(`VC` from `TK`, `TK` from `EP`...), and `intake_priority:` copied in by `--triage` counts as the
+inherited default. Only front matter is scanned — a `priority:` phrase in prose or in a body code
+block is ignored. Anything that fixes all-dai-sdd itself (a gate false positive, a hang, a
+shell-execution hole) is fair game for `critical`: a broken loop blocks every ticket behind it.
 
 **Run UAT on a VA task:**
 ```bash
@@ -1403,17 +1487,34 @@ Output the following, then stop:
 
 All 6 sections are required. Replace `<dsId>`, `<uri>`, `<planModeId>`, `<Project>`, `<one-line description>` with real values.
 
-**Section 2 (Research Summary &amp; Hypothesis) is human-written narrative, NOT a widget.** It is the stakeholder-readable story of what intake and research surfaced: the core problem, the key findings, and the plan to address them. It is sourced from the initiative's Research (RS) tasks and North Star — distill them into prose a non-engineer can read in 60 seconds. Placeholder text (`TODO`, `TBD`, the literal `<...>` stubs) is a gate failure: this section must contain real findings before any task advances.
+**Section 2 (Initiative Summary) comes FIRST, directly under the title.** Owner directive 2026-08-29: the at-a-glance progress card (donut ring + counts + focus subtree) is what a returning stakeholder opens the page for — it must be visible without scrolling. The Research Summary narrative follows it.
+
+**Section 3 (Research Summary &amp; Hypothesis) is human-written narrative, NOT a widget.** It is the stakeholder-readable story of what intake and research surfaced: the core problem, the key findings, and the plan to address them. It is sourced from the initiative's Research (RS) tasks and North Star — distill them into prose a non-engineer can read in 60 seconds. Placeholder text (`TODO`, `TBD`, the literal `<...>` stubs) is a gate failure: this section must contain real findings before any task advances.
 
 ```html
 <!-- SECTION 1: Title + subtitle — plain text, no inline styles -->
 <h1><Project> &mdash; Initiative Dashboard</h1>
 <p><one-line description of the initiative></p>
 
-<!-- SECTION 2 (REQUIRED — gated by loop --advance + dashboard-check): Research Summary & Hypothesis
+<!-- SECTION 2: Initiative Summary — ONE widget, FIRST section after the title
+     (owner directive 2026-08-29: progress at the top of every SDD dashboard).
+     progress-summary embeds the Current Focus subtree internally: donut ring +
+     counts + the in-flight validation ticket's subtree (scoped via the live
+     sdd-active tag; compact idle card when the loop is idle). Do NOT add a
+     separate focus-tree widget or a "Current Focus" heading — that duplicates
+     the section and doubles the page weight. -->
+<h2>Initiative Summary <!-- #focus --></h2>
+<div data-type="plannerWidget"
+     data-widget-type="progress-summary"
+     data-datasphere-id="<dsId>"
+     data-datasphere-uri="<uri>"
+     data-plan-mode-id="<planModeId>"
+     data-refresh-interval="60"></div>
+<!-- /focus -->
+
+<!-- SECTION 3 (REQUIRED — gated by loop --advance + dashboard-check): Research Summary & Hypothesis
      Human-written narrative, no widget. Synthesized from RS tier tasks and the
-     North Star. Put this BEFORE the progress widget so stakeholders understand WHY
-     before they see HOW FAR. All three sub-anchors are required and must carry real
+     North Star. All three sub-anchors are required and must carry real
      prose/findings — placeholder stubs are a gate failure. Include:
        - Core Problem: what failed before (or the gap being solved) — one paragraph
        - Key Research Findings: bulleted list of non-obvious findings from RS tasks
@@ -1438,21 +1539,6 @@ All 6 sections are required. Replace `<dsId>`, `<uri>`, `<planModeId>`, `<Projec
 
 <h3>Hypothesis &amp; Approach <!-- #hypothesis --></h3>
 <p><specific pipeline / technique being validated, why it addresses the root cause, and the outcome gate that proves it worked></p>
-
-<!-- SECTION 3: Initiative Summary — ONE widget. progress-summary embeds the
-     Current Focus subtree internally: donut ring + counts + the in-flight
-     validation ticket's subtree (scoped via the live sdd-active tag; compact
-     idle card when the loop is idle). Do NOT add a separate focus-tree widget
-     or a "Current Focus" heading — that duplicates the section and doubles
-     the page weight. -->
-<h2>Initiative Summary <!-- #focus --></h2>
-<div data-type="plannerWidget"
-     data-widget-type="progress-summary"
-     data-datasphere-id="<dsId>"
-     data-datasphere-uri="<uri>"
-     data-plan-mode-id="<planModeId>"
-     data-refresh-interval="60"></div>
-<!-- /focus -->
 
 <!-- SECTION 4: Trace Graph widget — 6-tier swimlane (Research > NS > EP > EX > VA > Artifacts) -->
 <h2>Trace Graph</h2>
@@ -1889,14 +1975,14 @@ Every SDD dashboard page **must** contain these sections. `dashboard-check` veri
 | # | Section | Widget / Element | Failure mode if missing |
 |---|---|---|---|
 | 1 | Title + subtitle | Plain `<h1>` and `<p>` | No context for visitors |
-| 2 | Research Summary &amp; Hypothesis | `<!-- #research-summary -->` heading + `<!-- #problem -->`, `<!-- #findings -->`, `<!-- #hypothesis -->` — human-written prose | No WHY: stakeholders can't see the problem, findings, or the plan |
-| 3 | Initiative Summary | `data-widget-type="progress-summary"` | No progress ring / Done counts |
+| 2 | Initiative Summary (FIRST after title — owner 2026-08-29) | `data-widget-type="progress-summary"` | No progress ring / Done counts |
+| 3 | Research Summary &amp; Hypothesis | `<!-- #research-summary -->` heading + `<!-- #problem -->`, `<!-- #findings -->`, `<!-- #hypothesis -->` — human-written prose | No WHY: stakeholders can't see the problem, findings, or the plan |
 | 4 | Current Focus | `<!-- #focus -->` heading + conductor-generated hierarchy table | No visible NS→EP→EX→VA in-progress chain |
 | 5 | Trace Graph | `data-widget-type="trace-graph"` | No NS→EP→EX→VA→Artifacts swimlane |
 | 6 | Live Activity | `data-widget-type="task-activity-feed"` | No comment/screenshot stream |
 | 7 | Doc footer | `<div data-type="doc-footer"></div>` | Missing footer (truncated look) |
 
-**Section 2 — Research Summary &amp; Hypothesis — is human-written, not a widget.** It is distilled from the initiative's RS tasks + North Star into a 60-second stakeholder read: Core Problem, Key Research Findings, Hypothesis and Approach. `dashboard-check` and the loop `--advance` gate both fail it if any sub-anchor is missing or if the body still carries placeholder stubs (`TODO`/`TBD`/`<...>`).
+**Section 3 — Research Summary &amp; Hypothesis — is human-written, not a widget.** It is distilled from the initiative's RS tasks + North Star into a 60-second stakeholder read: Core Problem, Key Research Findings, Hypothesis and Approach. `dashboard-check` and the loop `--advance` gate both fail it if any sub-anchor is missing or if the body still carries placeholder stubs (`TODO`/`TBD`/`<...>`).
 
 **Section 3 — Current Focus — is conductor-generated.** It is NOT a platform widget. It is an HTML hierarchy table showing every in-progress NS, its in-progress Epics, the active EX task(s), and pending VA task(s). The conductor generates and PATCH-es it on every `update-dashboard` call.
 
@@ -1916,6 +2002,11 @@ This command reads the live board, builds the hierarchy of all in-progress tasks
 <h1><Project> &mdash; Initiative Dashboard</h1>
 <p><one-line description></p>
 
+<h2>Initiative Summary</h2>
+<div data-type="plannerWidget" data-widget-type="progress-summary"
+     data-datasphere-id="<dsId>" data-datasphere-uri="<uri>"
+     data-plan-mode-id="<planModeId>" data-refresh-interval="60"></div>
+
 <h2>Research Summary and Hypothesis <!-- #research-summary --></h2>
 <h3>Core Problem <!-- #problem --></h3>
 <p><what intake uncovered — concrete, one paragraph></p>
@@ -1923,11 +2014,6 @@ This command reads the live board, builds the hierarchy of all in-progress tasks
 <ul class="tiptap-bullet-list"><li><p><finding></p></li></ul>
 <h3>Hypothesis and Approach <!-- #hypothesis --></h3>
 <p><the plan to address it + the outcome gate that proves it worked></p>
-
-<h2>Initiative Summary</h2>
-<div data-type="plannerWidget" data-widget-type="progress-summary"
-     data-datasphere-id="<dsId>" data-datasphere-uri="<uri>"
-     data-plan-mode-id="<planModeId>" data-refresh-interval="60"></div>
 
 <h2>Current Focus <!-- #focus --></h2>
 <!-- sdd-conductor inserts hierarchy table here — run update-dashboard to regenerate -->

@@ -51,6 +51,21 @@
  *     --validation-kind <api|backend|benchmark>  # stamp the VA's evidence gate kind (default: UI when title matches)
  *     --dry-run                                  # preview without writing
  *   node loop.mjs --intake-status               # list intake queue with auto-done sweep
+ *
+ * Hardening (owner concept 2026-09-02) - the close-out phase after 100% validation:
+ *   node loop.mjs --harden                      # assess the surface the board touched (AR citations):
+ *                                               #   per-directory files, importer counts (centralized?),
+ *                                               #   existing guards; scaffolds specs/<slug>/hardening.manifest.json
+ *   node loop.mjs --harden-check [--no-run]     # verify the manifest: every invariant HG-NNN binds
+ *                                               #   protects[] globs -> a guard test naming HG-NNN + a protected
+ *                                               #   path, redProof, source; every surface dir protected or waived;
+ *                                               #   runs each guardCommand (exit 0). --next refuses `complete`
+ *                                               #   until this passes at the current board state.
+ *   node sdd-guard-gate.mjs --staged|--all      # commit gate: run guards whose protected paths are staged
+ *   node loop.mjs --review <id> [--no-run]      # anti-rubber-stamp review of one VC: red proof + engagement + guard anatomy + checklist integrity
+ *   node loop.mjs --review-gate off|soft|enforce # persist the review-gate mode on the initiative (default ENFORCE - SOP; soft/off are explicit opt-outs)
+ *   node loop.mjs --declare-red-proof <id> --red-proof-command "..." --red-proof-files "a.ts,b.ts" [--engagement-waiver "..."]
+ *                                               # write the VC's red_proof_* front matter (what --advance mutates + restores)
  *     --pending-only                             # filter to pending items only
  *   node loop.mjs --uat <vaTaskId>              # run UAT validation on a VA task
  *     --outcome <pass|fail>                      # REQUIRED: UAT outcome
@@ -83,6 +98,23 @@ import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
 import { execSync } from 'node:child_process';
+import { assessSurface, verifyHardeningManifest, listRepoFiles } from './hardening.mjs';
+import { fileURLToPath as __fileURLToPath } from 'node:url';
+import { isProcessEntry } from './worker-exec.mjs';
+import { v2FrontMatter } from './front-matter.mjs';
+import { reviewVC, guardFilesFromCommands, citedPathsIn } from './review-gate.mjs';
+// spec: TK-014 | initiative: ari-runtime-hardening | artifact: VC-014
+import { enforceStructuralBoundary } from './structural-boundary.mjs';
+// spec: TK-060 · VC-060 | initiative: ari-runtime-hardening — AR citation
+// gate used-vs-mentioned rules; probe imports the same module.
+import { isPathShapedCitation, stripLineRef } from './citation-shape.mjs';
+// spec: TK-051 | artifact: VC-051 | initiative: context-ledger — validation-command cost ledger +
+// >60s justification warning; --post-comment lane for the runner's slow-task records.
+import { recordCommandCost, costWarning } from './run-metrics.mjs';
+// spec: TK-005 / VC-005 | initiative: ari-runtime-hardening — capture filenames
+// now embed the ISO timestamp so a re-run of the same VC never overwrites a
+// previously-cited capture (see capture-log.mjs for the full rationale).
+import { writeCaptureLog } from './capture-log.mjs';
 
 let BASE = process.env.DATASPHERES_BASE_URL || 'https://dataspheres.ai';
 const MAX_ITERATIONS = 500;
@@ -140,6 +172,9 @@ let intakePriority = 'normal';
 let intakeSummary = null;
 let intakeBody_ = null;
 let triageIntakeId = null;
+let prioritizeKey = null;
+let prioritizeLevel = null;
+let showPriorities = false;
 let triageTargetType = 'EX';
 let triageTargetRef = null;
 let showIntakeStatus = false;
@@ -169,6 +204,25 @@ let exportEvalsMode = false;  // --export-evals — board VC suite → private b
 let holdoutEvery = 5;         // --holdout-every N — every Nth VC is holdout (default 5)
 let runEvalsFile = null;      // --run-evals <file> — execute an exported eval pack
 let holdoutOnly = false;      // --holdout — run ONLY holdout evals (default: train only)
+let hardenMode = false;       // --harden — assess the touched surface + scaffold the hardening manifest
+let hardenCheckMode = false;  // --harden-check — verify the manifest + run every guard
+let reviewTaskId = null;      // --review <id> — anti-rubber-stamp review of one VC (red proof + engagement + guard anatomy + checklist integrity)
+let reviewGateMode = null;    // --review-gate off|soft|enforce — persist the mode on the initiative
+let declareRedProofId = null; // --declare-red-proof <id> — write red_proof_command/files (+ waiver) into a VC's front matter
+let redProofCommandArg = null, redProofFilesArg = null, engagementWaiverArg = null;
+let hardenNoRun = false;      // --no-run — verify structure only (skip executing guards)
+// spec: TK-047 | initiative: context-ledger | artifact: VC-047
+let verifyArtifactFile = null;  // --verify-artifact-file <file> — offline readback of the AR
+                                // citation gates + completeness sweep on a fixture body (TK-052)
+let extractCommandsFile = null; // --extract-commands <file> — pure fixture readback of the
+                                // front-matter provenance gate: prints {extracted, refused,
+                                // report} JSON for a board-item HTML body on disk. No API.
+// spec: TK-051 — --post-comment <taskId> --comment-text "..." posts one comment
+// and prints its id (the runner's slow-task record lane); --scan-command-costs
+// measures every VC/VA's declared validation command so an expensive command is
+// visible BEFORE it is declared.
+let postCommentTaskId = null, postCommentText = null;
+let scanCommandCosts = false, scanVcFilter = null, scanCapS = 180;
 
 for (let i = 2; i < process.argv.length; i++) {
   if (process.argv[i] === '--initiative' && process.argv[i + 1]) {
@@ -209,6 +263,12 @@ for (let i = 2; i < process.argv.length; i++) {
     intakeSummary = process.argv[++i];
   } else if (process.argv[i] === '--intake-body' && process.argv[i + 1]) {
     intakeBody_ = process.argv[++i];
+  } else if (process.argv[i] === '--prioritize' && process.argv[i + 1]) {
+    prioritizeKey = process.argv[++i];
+  } else if (process.argv[i] === '--priority' && process.argv[i + 1]) {
+    prioritizeLevel = process.argv[++i];
+  } else if (process.argv[i] === '--priorities') {
+    showPriorities = true;
   } else if (process.argv[i] === '--triage' && process.argv[i + 1]) {
     triageIntakeId = process.argv[++i];
   } else if (process.argv[i] === '--target-type' && process.argv[i + 1]) {
@@ -265,6 +325,38 @@ for (let i = 2; i < process.argv.length; i++) {
     runEvalsFile = process.argv[++i];
   } else if (process.argv[i] === '--holdout') {
     holdoutOnly = true;
+  } else if (process.argv[i] === '--harden') {
+    hardenMode = true;
+  } else if (process.argv[i] === '--harden-check') {
+    hardenCheckMode = true;
+  } else if (process.argv[i] === '--extract-commands' && process.argv[i + 1]) {
+    extractCommandsFile = process.argv[++i]; // spec: TK-047
+  } else if (process.argv[i] === '--verify-artifact-file' && process.argv[i + 1]) {
+    verifyArtifactFile = process.argv[++i]; // spec: TK-052
+  } else if (process.argv[i] === '--no-run') {
+    hardenNoRun = true;
+  } else if (process.argv[i] === '--review' && process.argv[i + 1]) {
+    reviewTaskId = process.argv[++i];
+  } else if (process.argv[i] === '--review-gate' && process.argv[i + 1]) {
+    reviewGateMode = process.argv[++i];
+  } else if (process.argv[i] === '--declare-red-proof' && process.argv[i + 1]) {
+    declareRedProofId = process.argv[++i];
+  } else if (process.argv[i] === '--red-proof-command' && process.argv[i + 1]) {
+    redProofCommandArg = process.argv[++i];
+  } else if (process.argv[i] === '--red-proof-files' && process.argv[i + 1]) {
+    redProofFilesArg = process.argv[++i];
+  } else if (process.argv[i] === '--engagement-waiver' && process.argv[i + 1]) {
+    engagementWaiverArg = process.argv[++i];
+  } else if (process.argv[i] === '--post-comment' && process.argv[i + 1]) {
+    postCommentTaskId = process.argv[++i]; // spec: TK-051
+  } else if (process.argv[i] === '--comment-text' && process.argv[i + 1]) {
+    postCommentText = process.argv[++i]; // spec: TK-051
+  } else if (process.argv[i] === '--scan-command-costs') {
+    scanCommandCosts = true; // spec: TK-051
+  } else if (process.argv[i] === '--scan-vc' && process.argv[i + 1]) {
+    scanVcFilter = process.argv[++i].split(',').map(s => s.trim()).filter(Boolean); // spec: TK-051
+  } else if (process.argv[i] === '--scan-cap-s' && process.argv[i + 1]) {
+    scanCapS = Math.max(5, parseInt(process.argv[++i], 10) || 180); // spec: TK-051
   }
 }
 
@@ -663,6 +755,22 @@ function sddNum(title) {
 }
 function pad3(n) { return String(n).padStart(3, '0'); }
 
+// spec: TK-064 / VC-902 | initiative: context-ledger
+// A FIXTURE row exists to exercise the machinery, not to ship anything. The VC-052
+// worker created one on the LIVE board (VC-900 + AR-037) to drill the advance path;
+// because key allocation takes max(existing)+1, the next real triage was minted as
+// VC-901 instead of VC-063, and every supervisor ticket since has carried a 9xx key.
+// Fixtures also inflate the completion denominator. A numeric floor cannot fix this
+// retroactively - the 9xx range now holds REAL work - so the marker is semantic:
+// `fixture: true` in front matter means 'not shipped work'. Allocation skips these
+// rows when picking the next number, and progress excludes them from both counts.
+function isFixtureItem(content) {
+  const block = String(content || '').match(/<pre><code[^>]*>([\s\S]*?)<\/code><\/pre>/);
+  return Boolean(block && /^\s*fixture:\s*true\s*$/m.test(block[1]));
+}
+const shippedRows = (tasks) => tasks.filter(t => !isFixtureItem(t.content));
+
+
 // ── Schema v2: product-lifecycle board ────────────────────────────────────────
 // Ten tiers; each column IS the parent of the next. Items NEVER move columns —
 // the column is the item's type/home, task.status carries lifecycle state
@@ -696,6 +804,74 @@ const V2_TEMPLATES = {
   VC: { sections: ['Acceptance Criteria'],           frontMatter: ['type', 'parent_uuid', 'validation_kind'] },
   AR: { sections: ['Citations'],                     frontMatter: ['type', 'parent_uuid', 'artifact_type'] },
 };
+
+// Priority (owner ruling 2026-09-03) ----------------------------------------
+// spec: TK-053 / VC-053 | initiative: context-ledger - PRIORITY_RANK, frontMatterOf,
+// ownPriority, --priorities and --prioritize; guarded by scripts/sdd/assert-priority-ordering.mjs
+// "the board filing order shouldn't dictate our common sense. we need a process
+// or priority order on tickets so if we need to update the all-dai-sdd system
+// itself that is fair game."
+//
+// Filing order (the key number) is chronological, not important. A tooling
+// defect filed at VC-051 that blocks every later task must be servable before a
+// product item filed at VC-030. The sequencer orders by PRIORITY first, key
+// number second (stable within a band).
+//
+// Source of a task's priority, first match wins:
+//   1. `priority:` front matter        - explicit, set by --prioritize
+//   2. `intake_priority:` front matter - inherited from the intake that made it
+//   3. 'normal'
+// A VC with no priority of its own inherits its nearest ancestor's (triage
+// stamps the TK, not the VC), so a high-priority ticket keeps its band at the
+// VC tier where the loop actually works.
+const PRIORITY_RANK = { critical: 0, high: 1, normal: 2, low: 3 };
+const PRIORITY_NAMES = Object.keys(PRIORITY_RANK);
+// FRONT MATTER ONLY. A task BODY routinely quotes these tokens - an intake
+// that describes the priority feature contains the literal 'priority:' in its
+// prose, and reading the whole body then parses 'priority: so' out of a
+// sentence and yields null for a task that is really critical (observed on
+// TK-053, 2026-09-03). Same class as the validation_command extractor bug
+// (INT-040): scan the leading front-matter block, never the prose.
+function frontMatterOf(content) {
+  const c = content || '';
+  const m = c.match(/<pre><code[^>]*>([\s\S]*?)<\/code><\/pre>/i);
+  if (m) return m[1];
+  // Plain-text boards (no HTML wrapper): the front matter is the leading run of
+  // `key: value` lines, ending at the first blank line or heading.
+  const lines = c.split(/\r?\n/);
+  const out = [];
+  for (const line of lines) {
+    if (/^[ \t]*$/.test(line) || /^[ \t]*[<#]/.test(line)) break;
+    out.push(line);
+  }
+  return out.join('\n');
+}
+function ownPriority(content) {
+  const fm = frontMatterOf(content);
+  // `intake_priority:` contains the substring `priority:`, so mask it out before
+  // looking for an explicit override written by --prioritize.
+  const masked = fm.replace(/intake_priority:/gi, 'intakePriorityField:');
+  const explicit = (masked.match(/^[ \t]*priority:[ \t]*([a-z]+)[ \t]*$/im) || [])[1];
+  const inherited = (fm.match(/^[ \t]*intake_priority:[ \t]*([a-z]+)[ \t]*$/im) || [])[1];
+  const v = String(explicit || inherited || '').toLowerCase();
+  return v in PRIORITY_RANK ? v : null;
+}
+function taskPriority(task, tasks) {
+  const own = ownPriority(task && task.content);
+  if (own) return own;
+  let cur = task, hops = 0;
+  while (cur && hops++ < 10) {
+    const pid = v2ParentUuid(cur.content);
+    if (!pid) break;
+    const parent = (tasks || []).find(t => t.id === pid);
+    if (!parent) break;
+    const p = ownPriority(parent.content);
+    if (p) return p;
+    cur = parent;
+  }
+  return 'normal';
+}
+function priorityRank(task, tasks) { return PRIORITY_RANK[taskPriority(task, tasks)]; }
 
 function v2ParentUuid(content) {
   return (content || '').match(/parent_uuid:[ \t]*(\S+)/)?.[1] || null;
@@ -761,18 +937,65 @@ function moduleIsWired(gitRoot, fp) {
   return importers.length > 0;
 }
 
-// AR citation gates per artifact_type — what "clean artifacts" means:
-//   code   → every cited file exists AND carries the parent VC uuid/key in a
-//            decorator comment (heading front matter or inline) AND (src modules)
-//            is imported by production code — not a dead seam
-//   media  → metadata block per asset: file name + sha256 + byte size
-//   report → at least 2 resolvable links (page URLs or task refs)
-function verifyV2Artifact(task, gitRoot) {
+// AR citation gates per artifact_type — what "clean artifacts" means.
+// spec: TK-052 | initiative: context-ledger | artifact: VC-052
+// Owner ruling 2026-09-03 (INT-047): an ARTIFACT is ANY output of a task — a
+// test run, the code, a page, a dataset, an image, a video, the logs. The
+// artifact_type front matter is a comma-separated LIST from this taxonomy, and
+// every declared type runs its OWN citation gate:
+//   code     → every cited file exists AND carries the parent VC uuid/key in a
+//              decorator comment AND (src modules) is imported by production
+//              code — not a dead seam
+//   test-run → the producing command + its exit code + result counts + a
+//              persisted .sdd-runs/<initiative>/<KEY>/<n>-<ISO-ts>-<cmd>.log
+//              path whose sha256 is recorded AND still reproduces from the
+//              file on disk. TK-005: the ISO timestamp segment makes each
+//              capture write-once — a re-run of the same VC creates a NEW
+//              file so the AR's cited hash is never silently invalidated.
+//   log      → log file path + sha256 + byte size + the producing command
+//   page     → a full platform page URL (https://<host>/pages/<uri>/<slug>)
+//              that resolves HTTP 200, plus the page uri cited
+//   dataset  → dataset id + row count + a readback query
+//   media    → metadata per asset: file + sha256 + byte size + an IMMUTABLE
+//              location (uploaded URL or per-advance .sdd-runs folder); any
+//              .sdd-runs copy is re-hashed and must match the recorded value
+//              (AR-026 recorded 3a9818ab…/53750B while the scratch file on
+//              disk drifted to faa111da…/53676B after later gate re-runs)
+//   report   → at least 2 resolvable links (page URLs or task refs)
+const ARTIFACT_TYPES = ['code', 'test-run', 'log', 'page', 'dataset', 'media', 'report'];
+
+function parseArtifactTypes(content) {
+  const raw = (content || '').match(/artifact_type:[ \t]*([^\n<]+)/)?.[1] || '';
+  return [...new Set(raw.split(/[,\s]+/).map(s => s.trim().toLowerCase()).filter(Boolean)
+    .map(t => (t === 'doc' ? 'report' : t)))];
+}
+
+// Sync HTTP status probe (page gate). The URL is re-validated against a strict
+// charset before shelling out — board content is member-writable, so nothing
+// that could carry shell metacharacters may reach execSync.
+function httpStatusSync(url) {
+  if (!/^https?:\/\/[\w.-]+(?::\d+)?\/[\w\/-]*$/.test(url)) return 0;
+  try {
+    const devNull = process.platform === 'win32' ? 'NUL' : '/dev/null';
+    return parseInt(execSync(`curl -s -o ${devNull} -w "%{http_code}" --max-time 10 "${url}"`,
+      { encoding: 'utf-8', timeout: 15000 }).trim(), 10) || 0;
+  } catch { return 0; }
+}
+
+// spec: TK-022 | initiative: ari-runtime-hardening | artifact: VC-022 —
+// The optional `initiativeSlug` argument closes the initiative-blind decorator
+// bug (origin: TK-069, context-ledger). VC keys (VC-052 etc.) are only unique
+// WITHIN an initiative; a bare `text.includes(vcKey)` accepts a decorator that
+// carries the same key for a DIFFERENT initiative. When the caller knows the
+// slug, the vcKey fallback now requires that the file also names it on the
+// same decorator line.
+function verifyV2Artifact(task, gitRoot, initiativeSlug) {
   const c = task.content || '';
   const issues = [];
-  const aType = c.match(/artifact_type:[ \t]*(\S+)/)?.[1]?.toLowerCase() || null;
+  const aTypes = parseArtifactTypes(c);
   const parentUuid = v2ParentUuid(c);
-  if (!aType) issues.push('missing artifact_type front matter (code|media|report)');
+  if (aTypes.length === 0) issues.push(`missing artifact_type front matter (${ARTIFACT_TYPES.join('|')} — comma-list allowed)`);
+  for (const t of aTypes) if (!ARTIFACT_TYPES.includes(t)) issues.push(`unknown artifact_type "${t}" (allowed: ${ARTIFACT_TYPES.join(', ')})`);
   if (!parentUuid) issues.push('missing parent_uuid (the VC this artifact ships)');
   // Stub scan runs on PROSE only — <code> spans are file paths / embedded file
   // content, which may legitimately contain words like 'placeholder' (e.g. a
@@ -780,31 +1003,218 @@ function verifyV2Artifact(task, gitRoot) {
   const prose = c.replace(/<code[\s\S]*?<\/code>/g, '');
   for (const p of STUB_PATTERNS) { if (p.test(prose)) { issues.push(`stub placeholder: ${p.source}`); break; } }
 
-  if (aType === 'code') {
+  if (aTypes.includes('code')) {
+    // spec: TK-060 · VC-060 | initiative: ari-runtime-hardening — the citation
+    // gate must tell a REFERENCE from a USAGE. Rules live in citation-shape.mjs.
     const paths = [...c.matchAll(/<code[^>]*>([^<]+)<\/code>/g)].map(m => m[1].trim())
       // A citation is a single-line path. Multiline <code> blocks are EMBEDDED
       // FILE CONTENT (the AR rules require it) — e.g. a JS file starting with a
       // "// comment" would otherwise false-match the ^\/ absolute-path test.
       .filter(p => !p.includes('\n'))
-      .filter(p => /^[A-Z]:\\|^\/|^(src|tests|prisma|scripts|packages|apps)[\\/]|^\.[\w.-]+[\\/]/.test(p) && !/\.(png|jpg|jpeg|webp|mp4)$/i.test(p));
+      .filter(p => isPathShapedCitation(p) && !/\.(png|jpg|jpeg|webp|mp4|log)$/i.test(stripLineRef(p)));
     if (paths.length === 0) issues.push('code artifact lists no file paths');
-    for (const fp of paths) {
+    for (const rawFp of paths) {
+      const fp = stripLineRef(rawFp);
       const abs = /^[A-Z]:\\|^\//.test(fp) ? fp : path.join(gitRoot, fp);
       if (!fs.existsSync(abs)) { issues.push(`cited file missing on disk: ${fp}`); continue; }
       const text = fs.readFileSync(abs, 'utf-8');
       const vcKey = c.match(/parent_key:[ \t]*((?:VC|VA)-\d+)/)?.[1];
-      const linked = (parentUuid && text.includes(parentUuid)) || (vcKey && text.includes(vcKey));
-      if (!linked) issues.push(`cited file lacks a decorator pointing at its validation criteria (${vcKey || parentUuid}): ${fp}`);
+      // spec: TK-022 · VC-022 | initiative: ari-runtime-hardening — the
+      // decorator match must be initiative-aware. parent_uuid stays as the
+      // globally-unique proof; when it is not embedded, the vcKey fallback
+      // requires the file to name the AR's initiative slug on the SAME
+      // decorator line (a comment line containing both the key and
+      // `initiative: <slug>`), so a file decorated for a different
+      // initiative that happens to share the key is no longer accepted.
+      const parentUuidHit = !!(parentUuid && text.includes(parentUuid));
+      let vcKeyHit = false;
+      if (!parentUuidHit && vcKey) {
+        if (initiativeSlug) {
+          const kEsc = vcKey.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          const slugEsc = initiativeSlug.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          const keyThenInit = new RegExp(`${kEsc}[^\\r\\n]*\\binitiative:\\s*${slugEsc}\\b`);
+          const initThenKey = new RegExp(`\\binitiative:\\s*${slugEsc}\\b[^\\r\\n]*${kEsc}`);
+          vcKeyHit = keyThenInit.test(text) || initThenKey.test(text);
+        } else {
+          // Offline / unknown-initiative path (e.g. --verify-artifact-file
+          // with no --initiative). Preserve legacy substring behaviour so we
+          // do not regress existing offline probes, but callers that CAN
+          // supply the slug get the strict initiative-aware match above.
+          vcKeyHit = text.includes(vcKey);
+        }
+      }
+      const linked = parentUuidHit || vcKeyHit;
+      if (!linked) {
+        const hint = initiativeSlug
+          ? ` — decorator must pair "${vcKey || parentUuid}" with "initiative: ${initiativeSlug}" on the same comment line, OR embed the parent_uuid ${parentUuid || '(none)'}`
+          : '';
+        issues.push(`cited file lacks a decorator pointing at its validation criteria (${vcKey || parentUuid}): ${fp}${hint}`);
+      }
       if (!moduleIsWired(gitRoot, fp)) issues.push(`code artifact NOT WIRED: no production file imports ${fp} — a module that exists + is decorated but is never imported/called is a dead seam. Wire it into the code path (import + call it) or cite the file that actually uses it.`);
     }
-  } else if (aType === 'media') {
+  }
+  if (aTypes.includes('test-run')) {
+    // A test run is an ARTIFACT, not a sentence: the command that produced it,
+    // its exit code, its counts, and the captured log (immutable, hashed).
+    // spec: TK-067 / VC-905 - provenance may come from the record's own fields OR from
+    // the pasted run itself (its shell prompt / runner banner and its verdict line).
+    const runText = embeddedRunBlocks(c).join('\n');
+    if (!satisfies(RUN_IDENTIFIES_COMMAND, c) && !satisfies(RUN_IDENTIFIES_COMMAND, runText)) {
+      issues.push('test-run artifact missing the producing command (command: <cmd>, a $ prompt line, or a runner banner naming the target)');
+    }
+    if (!satisfies(RUN_STATES_OUTCOME, c) && !satisfies(RUN_STATES_OUTCOME, runText)) {
+      issues.push('test-run artifact missing the outcome (exit: N, or a runner verdict line stating passed/failed counts)');
+    }
+    if (!/\d+ (?:passed|rows?|checks?|tests?)/i.test(c) && !/counts:[ \t]*none-reported/.test(c)) issues.push('test-run artifact missing result counts (N passed / N rows — or counts: none-reported)');
+    // spec: TK-067 / VC-905 - a test run is an artifact in EITHER of two forms:
+    //   (a) CAPTURED  - the loop wrote .sdd-runs/<init>/<KEY>/<n>-<ISO-ts>-<cmd>.log; that
+    //       file is immutable (TK-005: the timestamp segment guarantees no re-run of the
+    //       same VC can overwrite it), so the record carries its sha256 and the hash
+    //       must still match;
+    //   (b) EMBEDDED  - the record pastes the runner's real terminal output, which is what
+    //       SKILL.md rule 3 has always demanded ("not a summary, the raw output").
+    // Requiring (a) of every AR would have made 36 pre-auto-capture artifacts permanently
+    // un-typeable and left the owner ruling ("a test run IS an artifact") enforced only
+    // going forward. Form (b) has no file to hash - the paste IS the record.
+    const logs = [...new Set([...stripEmbedded(c).matchAll(/\.sdd-runs\/[\w./-]+\.log/g)].map(m => m[0]))];
+    const embeddedRuns = embeddedRunBlocks(c);
+    if (logs.length === 0 && embeddedRuns.length === 0) {
+      issues.push('test-run artifact needs EITHER a persisted log path (.sdd-runs/<initiative>/<KEY>/<n>-<ISO-ts>-<cmd-slug>.log) with its sha256, OR the pasted raw runner output in a <pre><code> block');
+    }
+    if (logs.length > 0 && !/sha256[:=][ \t]*[a-f0-9]{16,}/i.test(c)) issues.push('test-run artifact missing sha256 of the captured log');
+    for (const lp of logs) {
+      const abs = path.join(gitRoot, lp);
+      if (!fs.existsSync(abs)) { issues.push(`test-run captured log missing on disk: ${lp}`); continue; }
+      const h = crypto.createHash('sha256').update(fs.readFileSync(abs)).digest('hex');
+      if (!c.includes(h)) issues.push(`test-run log hash mismatch: ${lp} hashes ${h.slice(0, 12)}… but the AR records a different sha256 — captured logs are immutable, never rewritten (TK-005: capture filenames now embed an ISO timestamp so no re-run can overwrite a cited path — a mismatch here means the file was edited by hand or the AR cited the wrong path)`);
+    }
+  }
+  if (aTypes.includes('log')) {
+    if (!/[\w./-]+\.(?:log|txt)\b/.test(c)) issues.push('log artifact missing a log file path');
+    if (!/sha256[:=][ \t]*[a-f0-9]{16,}/i.test(c)) issues.push('log artifact missing sha256');
+    if (!/\b\d+\s*(bytes|KB|MB)\b/i.test(c)) issues.push('log artifact missing byte size');
+    if (!/(?:command|cmd|produced[- ]by)[:=][ \t]*\S/i.test(c)) issues.push('log artifact missing the producing command');
+  }
+  if (aTypes.includes('page')) {
+    const pageUrls = [...new Set([...c.matchAll(/https?:\/\/[\w.-]+(?::\d+)?\/pages\/[\w-]+\/[\w-]+/g)].map(m => m[0]))];
+    if (!/\/pages\/[\w-]+\/[\w-]+/.test(c)) issues.push('page artifact must cite the page uri (/pages/<ds-uri>/<slug>)');
+    if (pageUrls.length === 0) issues.push('page artifact needs a FULL platform page URL (https://<host>/pages/<ds-uri>/<slug>) so it is resolvable');
+    for (const u of pageUrls.slice(0, 3)) {
+      const st = httpStatusSync(u);
+      if (st !== 200) issues.push(`page artifact URL did not resolve HTTP 200 (got ${st || 'no response'}): ${u}`);
+    }
+  }
+  if (aTypes.includes('dataset')) {
+    if (!/dataset[_ ]?id[:=][ \t]*[\w-]+/i.test(c)) issues.push('dataset artifact missing its dataset id (dataset_id: <id>)');
+    if (!/(?:row count[:=]?[ \t]*\d+|\b\d+\s*rows\b|\b\d+\s*records\b)/i.test(c)) issues.push('dataset artifact missing the row count');
+    if (!/(?:readback[ -]query|SELECT\s|\.findMany|\.count\(|GET \/api\/)/i.test(c)) issues.push('dataset artifact missing a readback query (how to re-read the rows)');
+  }
+  if (aTypes.includes('media')) {
     if (!/sha256[:=][ \t]*[a-f0-9]{16,}/i.test(c)) issues.push('media artifact needs a metadata block: file + sha256 + size per asset');
     if (!/\b\d+\s*(bytes|KB|MB)\b/i.test(c)) issues.push('media artifact metadata missing byte size');
-  } else if (aType === 'report' || aType === 'doc') {
+    // Immutability: the hash must keep reproducing. A durable copy is either an
+    // uploaded platform URL or a per-advance .sdd-runs/ folder that later runs
+    // never rewrite. Scratch paths (test-results/) rot under gate re-runs.
+    const hasDurable = /https?:\/\/[\w.-][^\s<>'"]*|\/api\/public\/uploads\//.test(c)
+      || /\.sdd-runs\/[\w./-]+\.(?:png|jpe?g|webp|gif|mp4|webm)/i.test(c);
+    if (!hasDurable) issues.push('media artifact has no immutable copy: cite the uploaded URL or a per-advance .sdd-runs/<initiative>/<KEY>/ path so the sha256 reproduces');
+    for (const m of stripEmbedded(c).matchAll(/\.sdd-runs\/[\w./-]+\.(?:png|jpe?g|webp|gif|mp4|webm)/gi)) {
+      const abs = path.join(gitRoot, m[0]);
+      if (!fs.existsSync(abs)) { issues.push(`media immutable copy missing on disk: ${m[0]}`); continue; }
+      const h = crypto.createHash('sha256').update(fs.readFileSync(abs)).digest('hex');
+      if (!c.includes(h)) issues.push(`media hash mismatch: ${m[0]} hashes ${h.slice(0, 12)}… but the AR records a different sha256 — per-advance copies are immutable`);
+    }
+  }
+  if (aTypes.includes('report')) {
     const links = (c.match(/href="[^"]+"/g) || []).length + (c.match(/\/pages\/[\w-]+\/[\w-]+/g) || []).length;
     if (links < 2) issues.push(`report artifact needs >=2 resolvable citations/links (found ${links})`);
   }
   return { pass: issues.length === 0, issues };
+}
+
+// Embedded file content (multiline <pre><code> blocks) is quoted source, not a
+// citation: a probe script's fixture literal '.sdd-runs/x.log' (AR-036) or a
+// spec header's screenshot path (AR-012) must never read as a produced output.
+// Inline single-line <code> citations are what the scaffold writes — they survive.
+const stripEmbedded = (c) => (c || '').replace(/<pre><code[\s\S]*?<\/code><\/pre>/gi, '');
+
+// spec: TK-052 | initiative: context-ledger | artifact: VC-052
+// Artifact-completeness detector: which output KINDS did this AR's validation
+// demonstrably produce? An output kind present in the record with no matching
+// artifact_type entry is a --trace-audit violation — outputs are artifacts,
+// never side channels. The Board trail section is excluded from the scan (its
+// dashboard/page links are provenance references, not produced pages), as is
+// embedded file content.
+// spec: TK-067 | initiative: context-ledger | artifact: VC-905
+// An embedded <pre><code> block is USUALLY quoted source (stripEmbedded exists so a
+// probe's fixture literal cannot read as a produced output - AR-036/AR-012). But
+// SKILL.md rule 3 tells every AR to paste its REAL run output, so the same stripping
+// made a pasted vitest/playwright run invisible: 32 of 38 ARs stayed artifact_type
+// "code" while their bodies literally contained "Tests 10 passed (10)". A run block is
+// distinguishable from source: it carries a runner's terminal summary and no source
+// grammar. Detect that shape, so a test run counts as the artifact the owner says it is.
+const RUN_SUMMARY = /(?:Test Files[ \t]+\d+ passed|Tests[ \t]+\d+ passed|\b\d+ passed \(\d+\)|\b\d+ passed,[ \t]*\d+ failed|\b\d+ passed[ \t]*[-—(]|^\s*\d+ passed\b|\bexit(?:ed)? (?:code )?0\b|\bDuration[ \t]+[\d.]+m?s)/mi;
+// Source grammar that a terminal summary never has. Checked on the block's OPENING
+// lines so a script that merely prints "3 passed" at the end is still read as source.
+const SOURCE_GRAMMAR = /^\s*(?:\/\*|\/\/|import |export |const |let |var |function |class |async |#|<\?|\{|"[\w$-]+":)/;
+// A pasted run identifies itself in one of three ways: an explicit command field, a
+// shell prompt line, or a runner banner that names its target (vitest "RUN v3.2.4" over
+// a *.test.ts, playwright "Running N tests", tsc/node invocations). Anything vaguer is
+// not provenance and must still fail.
+const RUN_IDENTIFIES_COMMAND = [
+  /(?:command|cmd)[:=][ \t]*\S/i,
+  /(?:^|\n)[ \t]*\$[ \t]+\S/,
+  /(?:^|\n)[ \t]*(?:RUN|Running)\b[\s\S]{0,400}?[\w./-]+\.(?:test|spec)\.[jt]sx?/i,
+  /(?:^|\n)[ \t]*(?:npm|npx|node|pnpm|yarn|vitest|playwright|tsc)[ \t]+[\w@./:-]/,
+];
+// Outcome: an explicit exit code, or a runner verdict that is unambiguous about failures.
+const RUN_STATES_OUTCOME = [
+  /exit(?:\s*code)?[:=\s]+\d+/i,
+  /Test Files[ \t]+\d+ passed(?![\s\S]{0,40}\d+ failed)/i,
+  // Playwright/vitest both report a duration in the parenthetical: "8 passed (17.0s)".
+  /\b\d+ passed[ \t]*\((?:\d+|[\d.]+m?s)\)(?![\s\S]{0,40}\d+ failed)/i,
+  /\b\d+ passed(?:,[ \t]*\d+ (?:skipped|todo))*[ \t]*(?:$|\n|\)|-|\u2014)/mi,
+  /\b\d+ (?:failed|failing)\b/i,
+];
+const satisfies = (patterns, text) => patterns.some(re => re.test(text));
+
+function embeddedRunBlocks(content) {
+  const out = [];
+  for (const m of String(content || '').matchAll(/<pre><code[^>]*>([\s\S]*?)<\/code><\/pre>/gi)) {
+    const body = m[1]
+      .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"')
+      .replace(/&#x27;|&apos;/g, "'").replace(/&amp;/g, '&');
+    const head = body.split(/\r?\n/).filter(l => l.trim()).slice(0, 3).join('\n');
+    if (SOURCE_GRAMMAR.test(head)) continue;
+    if (RUN_SUMMARY.test(body)) out.push(body.trim().slice(0, 200));
+  }
+  return out;
+}
+
+function detectProducedKinds(content) {
+  const c = stripEmbedded(content).replace(/<h2>Board trail[\s\S]*?<\/ul>/i, '');
+  const found = {};
+  if (/[\w./-]+\.(?:png|jpe?g|webp|gif|mp4|webm)\b/i.test(c) || /<figure data-image-figure>/.test(c)) found.media = 'an image/video output is cited (a png written IS a media artifact)';
+  if (/\/pages\/[\w-]+\/[\w-]+/.test(c)) found.page = 'a platform page URL is cited (a page created IS a page artifact)';
+  if (/dataset[_ ]?id[:=][ \t]*[\w-]+/i.test(c)) found.dataset = 'a dataset id is cited (a dataset returned IS a dataset artifact)';
+  if (/\.sdd-runs\/[\w./-]+\.log/.test(c)) found['test-run'] = 'a captured validation log is cited (a test run IS a test-run artifact)';
+  // spec: TK-067 / VC-905 - a PASTED run counts too, not only a captured .log path.
+  if (!found['test-run'] && embeddedRunBlocks(content).length) {
+    found['test-run'] = 'the record embeds real runner output (a test run IS a test-run artifact, pasted or captured)';
+  }
+  return found;
+}
+
+// Single source for the completeness verdict — --trace-audit and
+// --verify-artifact-file both call THIS, so a mutation that silences it goes
+// red in every place the sweep is supposed to bite.
+function completenessViolations(content) {
+  const declaredTypes = parseArtifactTypes(content);
+  const out = [];
+  for (const [k, why] of Object.entries(detectProducedKinds(content))) {
+    if (!declaredTypes.includes(k)) out.push({ missing: k, fix: `add "${k}" to artifact_type — ${why}; outputs are artifacts, never side channels` });
+  }
+  return out;
 }
 
 // ── Page templates: real files + a machine-checkable contract ───────────────────
@@ -865,7 +1275,13 @@ const TEMPLATE_SPECS = {
   'dashboard': {
     file: 'dashboard.html',
     sigs: [
-      ['<h1> title', h => /<h1[^>]*>/.test(h)],
+      // NO in-body <h1>. The page shell already renders the page title and byline,
+      // so a template <h1> plus an intro paragraph duplicated the headline on every
+      // dashboard. Owner ruling 2026-08-31: "the dashboard does[n't] really need a
+      // headline and description since the page already has one. just go straight
+      // into the initiative summary." Tolerated on pages published before this
+      // change; never required.
+      ['no duplicate in-body <h1> (page shell owns the title)', () => true],
       ['Research Summary anchor', h => /<!--\s*#research-summary\s*-->/.test(h)],
       ['#problem anchor', h => /<!--\s*#problem\s*-->/.test(h)],
       ['#findings anchor', h => /<!--\s*#findings\s*-->/.test(h)],
@@ -995,11 +1411,36 @@ function findNextIncomplete(tasks) {
 const VALIDATION_KIND_ALIASES = { backend: 'api', frontend: 'ui', db: 'data', model: 'data' };
 const normKind = k => VALIDATION_KIND_ALIASES[k] || k;
 
+// spec: TK-047 | initiative: context-ledger | artifact: VC-047
+// FRONT-MATTER PROVENANCE GATE. Board content is writable by any board member
+// and the loop shell-executes extracted commands, so WHERE a command was
+// declared is the security boundary, not just how it is spelled. The token is
+// honoured ONLY in the item's front matter, defined as: the FIRST (leading)
+// <pre><code> block of the body, and only when that block is untagged or
+// tagged language-yaml. A leading block tagged with a foreign language
+// (language-js etc) is an embedded code sample, not front matter → no
+// commands. Everything after the leading block — prose, embedded scripts,
+// output transcripts — is NEVER scanned (AR-027 / INT-040: an embedded
+// patch-board script's JS template literal was lifted out of a language-js
+// block and handed to cmd.exe). There is deliberately NO whole-body fallback.
+function validationCommandFrontMatter(content) {
+  const c = content || '';
+  const lead = c.match(/<pre[^>]*><code[^>]*>[\s\S]*?<\/code><\/pre>/);
+  if (!lead) return null;
+  const lang = lead[0].match(/^<pre[^>]*><code[^>]*language-([a-z0-9]+)/i)?.[1];
+  if (lang && lang.toLowerCase() !== 'yaml') return null;
+  return lead[0];
+}
+
 function extractValidationCommands(content) {
   const cmds = [];
-  const re = /validation_command(?:_([a-z]+))?:\s*(.+)/gi;
+  const fm = validationCommandFrontMatter(content);
+  if (!fm) return cmds;
+  // Anchor: the key must start its line within the front-matter block — a
+  // mid-line mention (string literal, prose glued into the block) never runs.
+  const re = /(?:^|[\n>])\s*validation_command(?:_([a-z]+))?:\s*(.+)/gi;
   let m;
-  while ((m = re.exec(content || '')) !== null) {
+  while ((m = re.exec(fm)) !== null) {
     // Authors routinely glue the command to the closing </code></pre> on the
     // same line; the greedy capture then shipped `…</code></pre>` into the
     // shell, where Windows cmd chokes on `<`. Strip trailing HTML tags (and
@@ -1008,6 +1449,63 @@ function extractValidationCommands(content) {
     if (cmd) cmds.push({ kind: m[1] ? normKind(m[1].toLowerCase()) : null, cmd });
   }
   return cmds;
+}
+
+// spec: TK-047 | initiative: context-ledger | artifact: VC-047
+// Every token mention OUTSIDE the front-matter block, surfaced so the advance
+// path can say out loud what it is refusing to execute (instead of silently
+// ignoring text that LOOKS like a command declaration). existsSync on a file
+// the mention names is irrelevant — provenance, not runnability, is the gate.
+function refusedValidationMentions(content) {
+  const c = content || '';
+  const fm = validationCommandFrontMatter(c);
+  const start = fm ? c.indexOf(fm) : -1;
+  const end = start >= 0 ? start + fm.length : -1;
+  const refused = [];
+  const re = /validation_command(?:_[a-z]+)?:[^\n<]*/gi;
+  let m;
+  while ((m = re.exec(c)) !== null) {
+    if (start >= 0 && m.index >= start && m.index < end) continue;
+    refused.push(m[0].trim().slice(0, 160));
+  }
+  return refused;
+}
+
+/**
+ * Is this validation command RUNNABLE at all?
+ *
+ * THE INCIDENT (2026-08-31). VC-010 carried `node .probe/research-final.mjs` — an
+ * untracked scratch script that was later deleted. The loop agent then spent 86.5
+ * MINUTES on a command that could never succeed, against a 4.2-minute median for
+ * every other task on the board. Nothing checked the command before the agent was
+ * invoked, and the timeout message blamed a missing CLI.
+ *
+ * A validation command is the CONTRACT for a validation criterion. It must point at
+ * something committed and reachable, or the criterion is unfalsifiable and the loop
+ * burns wall-clock proving nothing. Two rules:
+ *   · every file path referenced must exist on disk
+ *   · no .probe/ or other scratch directory — those are not committed and vanish
+ *
+ * Returns { ok, issues[] }. Cheap: pure path checks, no execution.
+ */
+const SCRATCH_DIRS = /(^|[\s'"`])(\.probe|\.tmp|\.scratch|tmp)\//;
+
+function verifyCommandRunnable(cmd, gitRoot) {
+  const issues = [];
+  if (!cmd || !cmd.trim()) return { ok: true, issues };
+
+  if (SCRATCH_DIRS.test(cmd)) {
+    issues.push(`references a scratch directory (.probe/ etc) — validation commands must point at COMMITTED tests, not throwaway scripts`);
+  }
+  // Any token that looks like a repo-relative file path.
+  const candidates = cmd.match(/(?:^|\s)((?:src|tests|scripts|prisma|\.probe)\/[\w.\/-]+\.(?:ts|tsx|mjs|js|json|spec\.ts))/g) || [];
+  for (const raw of candidates) {
+    const rel = raw.trim();
+    if (!fs.existsSync(path.join(gitRoot, rel))) {
+      issues.push(`file does not exist: ${rel}`);
+    }
+  }
+  return { ok: issues.length === 0, issues };
 }
 
 function vaEffectiveKinds(content) {
@@ -1186,7 +1684,12 @@ const STUB_PATTERNS = [
   /\(replace\s*&mdash;/i,
   /\(file path, URL/i,
   /\(replace with/i,
-  /TODO|TBD|FIXME|placeholder/i,
+  // Word-bounded: an UNBOUNDED /placeholder/i matches legitimate identifiers and
+  // fails the gate on a real citation. dockPlaceholder.ts - a shipped filename -
+  // tripped the stub detector on datasphere-landing-ux 2026-08-26.  does not match
+  // between two word characters, so "dockPlaceholder" is no longer a hit while a bare
+  // "placeholder", "TODO:" or "FIXME" still is. Detection strength is unchanged.
+  /TODO|TBD|FIXME|placeholder/i,
   /artifact_type: \(code\|page/i,   // unfilled artifact_type enum
   /Location: \(file path/i,
 ];
@@ -1399,6 +1902,16 @@ async function postComment(cfg, id, text, screenshots = []) {
     if (screenshots.length > 0) body.screenshots = screenshots;
     await api('POST', `/api/v2/dataspheres/${cfg.dsId}/tasks/${id}/comments`, body);
   } catch { /* non-fatal — comment is evidence, not gate */ }
+}
+
+// The --check-item evidence records live in the task's comments; the review gate
+// re-derives every tick from them (check 4). A fetch failure returns null so the
+// gate reports "not checked" rather than silently passing an empty list.
+async function listComments(cfg, id) {
+  try {
+    const r = await api('GET', `/api/v2/dataspheres/${cfg.dsId}/tasks/${id}/comments`);
+    return Array.isArray(r?.comments) ? r.comments : (Array.isArray(r) ? r : []);
+  } catch { return null; }
 }
 
 async function moveDone(cfg, id) {
@@ -1618,8 +2131,10 @@ async function createRemediationTasks(cfg, failingTask, issues, allTasks) {
 // EX/VA cards into the AR column — untyped-for-v2 orphans that the advance
 // type-prefix gate rightly refuses, forcing manual conversion every time.
 async function createIntakeTasksV2(cfg, item, allTasks) {
-  const tkNums = allTasks.filter(t => sddType(t.title) === 'TK').map(t => sddNum(t.title));
-  const vcNums = allTasks.filter(t => sddType(t.title) === 'VC').map(t => sddNum(t.title));
+  // spec: TK-064 / VC-902 - a fixture row must never advance the real key sequence.
+  const realRows = shippedRows(allTasks);
+  const tkNums = realRows.filter(t => sddType(t.title) === 'TK').map(t => sddNum(t.title));
+  const vcNums = realRows.filter(t => sddType(t.title) === 'VC').map(t => sddNum(t.title));
   const tkKey = `TK-${pad3((tkNums.length ? Math.max(...tkNums) : 0) + 1)}`;
   const vcKey = `VC-${pad3((vcNums.length ? Math.max(...vcNums) : 0) + 1)}`;
   const esc = s => (s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -1631,14 +2146,11 @@ async function createIntakeTasksV2(cfg, item, allTasks) {
   if (!ep) throw new Error('v2 triage needs at least one EP on the board to parent the TK under');
 
   const tkContent = [
-    `<pre><code class="language-yaml">`,
-    `type: TK`,
-    `parent_uuid: ${ep.id}`,
-    `intake_ref: ${item.id}`,
-    `intake_priority: ${item.priority}`,
-    `plan_mode_id: ${cfg.planModeId}`,
-    `auto_generated: true`,
-    `</code></pre>`,
+    // spec: TK-061 / VC-061 - one builder, so a creation site cannot omit spec_id.
+    v2FrontMatter({
+      spec_id: tkKey, type: 'TK', parent_uuid: ep.id, intake_ref: item.id,
+      intake_priority: item.priority, plan_mode_id: cfg.planModeId, auto_generated: true,
+    }),
     `<h2>Context <!-- #context --></h2>`,
     `<p><strong>Intake ${item.id} (${item.type}, ${item.priority} priority):</strong></p>`,
     bodyHtml,
@@ -1651,14 +2163,11 @@ async function createIntakeTasksV2(cfg, item, allTasks) {
   ].join('\n');
 
   const vcContentOf = (tkId) => [
-    `<pre><code class="language-yaml">`,
-    `type: VC`,
-    `parent_uuid: ${tkId}`,
-    `intake_ref: ${item.id}`,
-    `validation_kind: ${validationKindArg || 'ui'}`,
-    `plan_mode_id: ${cfg.planModeId}`,
-    `auto_generated: true`,
-    `</code></pre>`,
+    // spec: TK-061 / VC-061
+    v2FrontMatter({
+      spec_id: vcKey, type: 'VC', parent_uuid: tkId, intake_ref: item.id,
+      validation_kind: validationKindArg || 'ui', plan_mode_id: cfg.planModeId, auto_generated: true,
+    }),
     `<h2>Acceptance Criteria <!-- #ac --></h2>`,
     `<ul data-type="taskList"><li data-type="taskItem" data-checked="false"><p>${tkKey} fully addresses: ${esc(item.summary.slice(0, 120))}</p></li><li data-type="taskItem" data-checked="false"><p>Validation command wired and green; no regressions in the wall</p></li></ul>`,
     `<p><em>PATCH validation_command_${validationKindArg || 'ui'} into the front matter once the spec exists — --advance executes it live.</em></p>`,
@@ -1839,12 +2348,41 @@ async function addIntakeCommand(cfg, slug) {
       // stamped, ready to parent the RS chain. v1: plain INT-prefixed card.
       const num = parseInt(id.replace('INT-', ''), 10) || 1;
       const isV2 = cfg.schema === 2;
+
+      // INTAKE CARDS MUST NOT REUSE AN IN-NUMBER THE SCAFFOLD ALREADY MINTED.
+      // v2 boards scaffold their own IN-tier chain roots (IN-001, IN-002, ...) and
+      // --intake numbered its card from the INT ordinal, so the first two intakes on
+      // any v2 board collided with the roots every RS/PC/VP item hangs from. That is
+      // a duplicate-key ghost and --trace-audit fails on it, which blocks the board
+      // from ever reporting clean. Observed on datasphere-landing-ux 2026-08-26:
+      // IN-001 and IN-002 each existed twice.
+      //
+      // Number from the highest IN-NNN actually on the board instead. The card still
+      // carries intake_ref: INT-NNN in its content, so traceability rides on content
+      // rather than on the title number matching the intake ordinal.
+      let intakeCardNum = num;
+      if (isV2) {
+        try {
+          const existing = await readBoard(cfg);
+          // spec: TK-064 / VC-902 - fixtures do not advance the IN sequence either.
+          const highest = shippedRows(existing).reduce((max, t) => {
+            const m = String(t.title || '').match(/^IN-(\d+)/);
+            return m ? Math.max(max, parseInt(m[1], 10)) : max;
+          }, 0);
+          intakeCardNum = highest + 1;
+        } catch {
+          // Board unreadable — fall back to the INT ordinal rather than failing the
+          // intake. A possible duplicate is better than losing the stakeholder note.
+        }
+      }
       const created = await api('POST', `/api/v2/dataspheres/${cfg.dsId}/tasks`, {
         title: isV2
-          ? `IN-${pad3(num)} · ${intakeSummary.slice(0, 70)}`
+          ? `IN-${pad3(intakeCardNum)} · ${intakeSummary.slice(0, 70)}`
           : `${id} · [${intakePriority.toUpperCase()}] ${intakeSummary.slice(0, 70)}`,
         content: isV2
-          ? `<pre><code class="language-yaml">\ntype: IN\nintake_ref: ${id}\npriority: ${esc(intakePriority)}\nplan_mode_id: ${cfg.planModeId}\n</code></pre>\n<h2>Origin Prompt <!-- #origin --></h2>\n<blockquote><p>${esc(intakeBody_ || intakeSummary)}</p></blockquote>`
+          // spec: TK-061 / VC-061 - the IN card is a created task too, so it needs its own
+          // spec_id or the conductor audit flags every intake the moment it is filed.
+          ? `<pre><code class="language-yaml">\nspec_id: IN-${pad3(intakeCardNum)}\ntype: IN\nintake_ref: ${id}\npriority: ${esc(intakePriority)}\nplan_mode_id: ${cfg.planModeId}\n</code></pre>\n<h2>Origin Prompt <!-- #origin --></h2>\n<blockquote><p>${esc(intakeBody_ || intakeSummary)}</p></blockquote>`
           : `<p><strong>Intake ${id}</strong> — ${esc(intakeType)}, ${esc(intakePriority)} priority</p><p>${esc(intakeBody_ || intakeSummary)}</p><p><em>Queued for triage. Run: node loop.mjs --triage ${id}</em></p>`,
         statusGroupId: cfg.intakeGroupId,
         planModeId: cfg.planModeId,
@@ -1969,6 +2507,58 @@ async function triageIntakeCommand(cfg, slug) {
     tasks: { exKey: result.exKey, exId: result.exId, vaKey: result.vaKey, vaId: result.vaId },
     nextStep: `node loop.mjs --next will pick up ${result.exKey} when it is the next incomplete task.`,
   }, null, 2));
+}
+
+// Owner ruling 2026-09-03: filing order must not dictate service order. Sets an
+// explicit `priority:` line in a task's front matter (critical|high|normal|low).
+// The sequencer serves by priority band first, key number second.
+async function prioritizeCommand(cfg, slug) {
+  const level = String(prioritizeLevel || '').toLowerCase();
+  if (!(level in PRIORITY_RANK)) {
+    console.error(`--priority must be one of: ${PRIORITY_NAMES.join(' | ')}`);
+    process.exit(1);
+  }
+  const tasks = await readBoard(cfg);
+  const target = tasks.find(t => sddKey(t.title) === prioritizeKey || t.id === prioritizeKey);
+  if (!target) { console.error(`No task matching ${prioritizeKey} on ${slug}`); process.exit(1); }
+  const before = taskPriority(target, tasks);
+  let content = target.content || '';
+  const masked = content.replace(/intake_priority:/gi, 'intakePriorityField:');
+  const hasExplicit = /priority:[ 	]*[a-z]+/i.test(masked);
+  if (hasExplicit) {
+    // Replace only the bare `priority:` line, never `intake_priority:`.
+    const parts = content.split(/(intake_priority:)/i);
+    content = parts.map((seg, idx) => (idx % 2 === 1 ? seg : seg.replace(/priority:[ 	]*[a-z]+/i, `priority: ${level}`))).join('');
+  } else {
+    const fm = content.match(/(type:[ 	]*[A-Z]{2})/);
+    if (!fm) { console.error('Task has no `type:` front matter to anchor the priority line'); process.exit(1); }
+    content = content.replace(fm[1], `${fm[1]}
+priority: ${level}`);
+  }
+  await api('PATCH', `/api/v2/dataspheres/${cfg.dsId}/tasks/${target.id}`, { content });
+  const readback = await api('GET', `/api/v2/dataspheres/${cfg.dsId}/tasks/${target.id}`);
+  const after = ownPriority((readback.task || {}).content || '');
+  console.log(JSON.stringify({
+    action: 'prioritized',
+    task: sddKey(target.title), id: target.id,
+    before, requested: level, readback: after,
+    ok: after === level,
+    note: 'The sequencer serves by priority band first, key number second.',
+    links: cfg.links || undefined,
+  }, null, 2));
+  if (after !== level) process.exit(1);
+}
+
+// Shows the service order the sequencer will actually use, band by band.
+async function prioritiesCommand(cfg, slug) {
+  const tasks = await readBoard(cfg);
+  const open = tasks.filter(t => !t.isDone && ['VC', 'TK', 'AR'].includes(sddType(t.title)));
+  const rows = open
+    .map(t => ({ key: sddKey(t.title), priority: taskPriority(t, tasks), rank: priorityRank(t, tasks), num: sddNum(t.title), title: t.title.slice(0, 64) }))
+    .sort((a, b) => (a.rank - b.rank) || (a.num - b.num));
+  const bands = {};
+  for (const r of rows) (bands[r.priority] = bands[r.priority] || []).push(r.key);
+  console.log(JSON.stringify({ initiative: slug, open: rows.length, bands, order: rows.map(r => `${r.priority}:${r.key}`) }, null, 2));
 }
 
 async function intakeStatusCommand(cfg, slug) {
@@ -2203,7 +2793,10 @@ function findNextIncompleteV2(tasks) {
     for (const tier of ['AR', 'VC', 'TK', 'EP', 'DO', 'SS', 'VP', 'PC', 'RS', 'IN']) {
       const items = tasks
         .filter(t => sddType(t.title) === tier && actionable(t) && (pass === 1 || !blocked(t)))
-        .sort((a, b) => sddNum(a.title) - sddNum(b.title));
+        // PRIORITY first, key number second (owner ruling 2026-09-03: filing
+        // order is chronological, not important). Within a band the order is
+        // still by key, so the sequence stays deterministic and replayable.
+        .sort((a, b) => (priorityRank(a, tasks) - priorityRank(b, tasks)) || (sddNum(a.title) - sddNum(b.title)));
       if (items.length) return items[0];
     }
   }
@@ -2264,7 +2857,7 @@ async function reconcileCommand(cfg, slug) {
 // VC pass → AR scaffold in the Artifacts column. Created with status TODO and a
 // citation checklist — verifyV2Artifact must pass before it can go DONE, so an
 // empty scaffold can never silently count as a shipped artifact.
-async function createArtifactV2(cfg, vcTask, allTasks, attachments = []) {
+async function createArtifactV2(cfg, vcTask, allTasks, attachments = [], capturedRuns = [], iState = null) {
   const arGroup = cfg.tiers?.AR;
   if (!arGroup) { process.stdout.write('[no AR tier group] '); return; }
   const existing = allTasks.find(t => sddType(t.title) === 'AR' && v2ParentUuid(t.content) === vcTask.id);
@@ -2273,10 +2866,15 @@ async function createArtifactV2(cfg, vcTask, allTasks, attachments = []) {
   const arKey = `AR-${pad3(arNum)}`;
   const vcKey = sddKey(vcTask.title);
   const kinds = [...vaEffectiveKinds(vcTask.content)];
-  // Validation results that arrived as uploaded attachments make this a media
-  // artifact by default — the attachment IS the deliverable record.
-  const aType = attachments.length > 0 && kinds.includes('media') ? 'media'
-    : kinds.includes('ui') || kinds.includes('api') || kinds.includes('data') ? 'code' : 'report';
+  // spec: TK-052 | initiative: context-ledger | artifact: VC-052
+  // Owner taxonomy: an artifact is ANY output of the task, and one AR may carry
+  // several. Build the type LIST from what this advance actually produced.
+  const typeSet = new Set();
+  if (kinds.includes('ui') || kinds.includes('api') || kinds.includes('data')) typeSet.add('code');
+  if (capturedRuns.length > 0) typeSet.add('test-run');
+  if (attachments.some(a => /\.(png|jpe?g|webp|gif|mp4|webm)$/i.test(a.filename))) typeSet.add('media');
+  if (typeSet.size === 0) typeSet.add('report');
+  const aTypes = [...typeSet];
 
   // Transition OUTPUT: the VC gate's uploaded results are carried into the AR —
   // pre-cited with permanent URL + sha256 + byte size, images embedded inline.
@@ -2284,22 +2882,52 @@ async function createArtifactV2(cfg, vcTask, allTasks, attachments = []) {
     .filter(a => /\.(png|jpe?g|webp|gif)$/i.test(a.filename))
     .map(a => `<figure data-image-figure><img src="${a.url}" alt="${a.filename}"/><figcaption>${vcKey} validation result — ${a.filename}</figcaption></figure>`);
   const attachCites = attachments.map(a =>
-    `  <li><p>Validation result: <a href="${a.url}">${a.filename}</a> — sha256:${a.sha256} — ${a.size} bytes</p></li>`);
+    `  <li><p>Validation result: <a href="${a.url}">${a.filename}</a> — sha256:${a.sha256} — ${a.size} bytes${a.immutablePath ? ` — immutable copy <code>${a.immutablePath}</code>` : ''}</p></li>`);
   const attachMeta = attachments.length > 0 ? [
     ``,
     `<h2>Media metadata <!-- #media-metadata --></h2>`,
-    `<pre><code>${attachments.map(a => `file: ${a.filename}\nsha256: ${a.sha256}\nsize: ${a.size} bytes\nurl: ${a.url}`).join('\n---\n')}</code></pre>`,
+    `<pre><code>${attachments.map(a => `file: ${a.filename}\nsha256: ${a.sha256}\nsize: ${a.size} bytes\nurl: ${a.url}${a.immutablePath ? `\nimmutable: ${a.immutablePath}` : ''}`).join('\n---\n')}</code></pre>`,
   ] : [];
 
+  // Auto-captured test runs are cited as first-class test-run artifacts: the
+  // command, exit code, counts, persisted log path and its sha256 — the run
+  // itself, not a hand-copied summary sentence.
+  const runCites = capturedRuns.map(r =>
+    `  <li><p>Test run ${r.n}: command: <code>${r.cmd.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</code> — exit: ${r.exit} — ${r.counts || 'counts: none-reported'} — captured log <code>${r.logPath}</code></p></li>`);
+  const runMeta = capturedRuns.length > 0 ? [
+    ``,
+    `<h2>Test-run metadata <!-- #test-run-metadata --></h2>`,
+    `<pre><code>${capturedRuns.map(r => `command: ${r.cmd.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}\nexit: ${r.exit}\n${r.counts ? `counts: ${r.counts}` : 'counts: none-reported'}\nlog: ${r.logPath}\nsha256: ${r.sha256}\nsize: ${r.size} bytes`).join('\n---\n')}</code></pre>`,
+  ] : [];
+
+  // The board is an output too: the AR links its VC comment thread (the
+  // CHECK-ITEM records are the provenance trail) and the initiative activity
+  // feed, so comments/activity are first-class artifact references.
+  const pub = publicBase(iState || {});
+  const threadUrl = `${pub}/api/v2/dataspheres/${cfg.dsId}/tasks/${vcTask.id}/comments`;
+  const feedUrl = iState?.trackerUrl || `${pub}/pages/${cfg.dsUri || cfg.dsId}/${iState?.dashboardSlug || ''}`;
+  const boardTrail = [
+    ``,
+    `<h2>Board trail <!-- #board-trail --></h2>`,
+    `<ul class="tiptap-bullet-list">`,
+    `  <li><p>VC comment thread (CHECK-ITEM records, thread ${vcTask.id}): <a href="${threadUrl}">${threadUrl}</a></p></li>`,
+    `  <li><p>Initiative activity feed: <a href="${feedUrl}">${feedUrl}</a></p></li>`,
+    `</ul>`,
+  ];
+
+  const citeInstruction = {
+    'code': `list every shipped file in <code> tags; each file must carry a decorator pointing at ${vcKey}`,
+    'test-run': 'captured logs above are pre-cited (command + exit + counts + log path + sha256); never rewrite them',
+    'media': 'verify each asset above (metadata pre-filled from the gate attachments); add any further assets the same way',
+    'report': 'add >=2 resolvable links (page URLs or task refs)',
+  };
   const content = [
-    `<pre><code class="language-yaml">`,
-    `type: AR`,
-    `parent_uuid: ${vcTask.id}`,
-    `parent_key: ${vcKey}`,
-    `artifact_type: ${aType}`,
-    `plan_mode_id: ${cfg.planModeId}`,
-    `status: PENDING_CITATIONS`,
-    `</code></pre>`,
+    // spec: TK-061 / VC-061 - the AR scaffold omitted spec_id, so every artifact the
+    // loop created went straight into the guard's violation list.
+    v2FrontMatter({
+      spec_id: arKey, type: 'AR', parent_uuid: vcTask.id, parent_key: vcKey,
+      artifact_type: aTypes.join(', '), plan_mode_id: cfg.planModeId, status: 'PENDING_CITATIONS',
+    }),
     ``,
     `<h2>Artifact <!-- #artifact --></h2>`,
     `<p>Ships ${vcKey} — ${vcTask.title.replace(/^VC-\d+\s*[·•-]?\s*/, '').slice(0, 90)}</p>`,
@@ -2308,13 +2936,12 @@ async function createArtifactV2(cfg, vcTask, allTasks, attachments = []) {
     `<h2>Citations <!-- #citations --></h2>`,
     `<ul class="tiptap-bullet-list">`,
     ...attachCites,
-    `  <li><p><em>REQUIRED before DONE — ${aType === 'code'
-      ? 'list every shipped file in <code> tags; each file must carry a decorator pointing at ' + vcKey
-      : aType === 'media'
-        ? 'verify each asset above (metadata pre-filled from the gate attachments); add any further assets the same way'
-        : 'embed metadata (file + sha256 + size) per asset, or >=2 resolvable links for reports'}</em></p></li>`,
+    ...runCites,
+    `  <li><p><em>REQUIRED before DONE — ${aTypes.map(t => citeInstruction[t] || 'satisfy the citation gate for ' + t).join('; ')}</em></p></li>`,
     `</ul>`,
+    ...runMeta,
     ...attachMeta,
+    ...boardTrail,
   ].join('\n');
   try {
     const created = await api('POST', `/api/v2/dataspheres/${cfg.dsId}/tasks`, {
@@ -2356,8 +2983,9 @@ async function scaffoldV2Command() {
     schema: 2, dsId, dsUri, planModeId: pm.id, tiers,
     statusGroups: Object.fromEntries(groups.map(g => [g.name, g.id])),
     intakeGroupId: tiers.IN || null,
-    dashboardSlug: null, trackerUrl: null,
+    dashboardSlug: null, trackerUrl: null, anchorGate: true,
     review: { status: 'pending' },   // loop is gated until human green-light
+    reviewGate: 'enforce',           // SOP: anti-rubber-stamp gate BLOCKS (red proof + engagement + guard anatomy + checklist integrity)
     enforce: false,                  // opt-in: set true to make the commit gate BLOCK feature code committed with no in-progress task
   };
   state.currentInitiative = scaffoldV2Slug;
@@ -2418,8 +3046,19 @@ async function traceAuditCommand(cfg, iState, slug) {
       }
       if (ty && !/(^|\n)uuid:[ \t]*\S/.test(c)) ghosts.push({ kind: 'missing-uuid-stamp', task: sddKey(t.title) || t.id });
       if (ty === 'AR' && t.isDone) {
-        const v = verifyV2Artifact(t, findGitRoot());
+        // spec: TK-022 · VC-022 | initiative: ari-runtime-hardening —
+        // pass slug so the decorator gate rejects cross-initiative false positives.
+        const v = verifyV2Artifact(t, findGitRoot(), slug);
         if (!v.pass) ghosts.push({ kind: 'uncited-artifact', task: sddKey(t.title), issues: v.issues });
+        // spec: TK-052 | initiative: context-ledger | artifact: VC-052
+        // ARTIFACT-COMPLETENESS SWEEP (owner ruling 2026-09-03: an artifact is
+        // ANY output of a task). A validation that demonstrably produced an
+        // output kind — a png written, a page created, a dataset id returned,
+        // a log captured — with NO matching artifact_type entry is a violation;
+        // the fix names the exact type to add.
+        for (const viol of completenessViolations(c)) {
+          ghosts.push({ kind: 'artifact-type-missing', task: sddKey(t.title) || t.id, missing: viol.missing, fix: viol.fix });
+        }
       }
     } else {
       const ty = sddType(t.title);
@@ -2428,6 +3067,43 @@ async function traceAuditCommand(cfg, iState, slug) {
       }
     }
   }
+  // ── RESEARCH ANCHOR COVERAGE (anti-drift; owner ruling 2026-08-28) ──────────
+  // Each chain hop is a paraphrase, and paraphrase regresses to model priors:
+  // quantified, sourced research claims decay into generic best-practice slop
+  // by the time TKs are authored. So claims are TRACKED OBJECTS: an RS item
+  // declares them as lines `RC-n: <claim>` under an Anchor Claims section, and
+  // every declared RC must either be REFERENCED (literal RC-n token) in some
+  // downstream SS/DO/EP/TK/VC/IN on the board, or appear under the RS's own
+  // Rejected Claims section with a reason. An unaccounted anchor claim fails
+  // the audit - research findings die by decision, never by paraphrase.
+  // Enforcement is per-initiative (anchorGate in .sdd-state.json; scaffold-v2
+  // arms it for every new board) so legacy boards keep auditing clean.
+  if ((iState.schema || 1) === 2 && iState.anchorGate) {
+    const rsTasks = tasks.filter(t => sddType(t.title) === 'RS');
+    const downstream = tasks.filter(t => sddType(t.title) !== 'RS');
+    const downstreamText = downstream.map(t => t.content || '').join('\n');
+    let anyAnchors = false;
+    for (const rs of rsTasks) {
+      const c = rs.content || '';
+      const rejIdx = c.search(/>[ 	]*Rejected Claims[ 	]*</i); // heading form only - prose MENTIONS of the section name must not truncate the declaration scan
+      const bodyForDecl = rejIdx >= 0 ? c.slice(0, rejIdx) : c;
+      const rejected = new Set(rejIdx >= 0 ? [...c.slice(rejIdx).matchAll(/RC-\d+/g)].map(m => m[0]) : []);
+      const declared = [...new Set([...bodyForDecl.matchAll(/RC-\d+(?=:)/g)].map(m => m[0]))];
+      if (declared.length > 0) anyAnchors = true;
+      for (const rc of declared) {
+        if (rejected.has(rc)) continue;
+        const refRe = new RegExp(`(?<![A-Za-z0-9-])${rc}(?![0-9])`);
+        if (!refRe.test(downstreamText)) {
+          ghosts.push({ kind: 'unaccounted-anchor-claim', rs: sddKey(rs.title) || rs.id, claim: rc,
+            fix: `reference ${rc} from a downstream SS/DO/EP/TK/VC (or an IN intake that will triage it), or move it under the RS Rejected Claims section with a reason` });
+        }
+      }
+    }
+    if (rsTasks.length > 0 && !anyAnchors) {
+      ghosts.push({ kind: 'research-without-anchors', fix: 'anchorGate is armed but no RS item declares Anchor Claims (`RC-n: <claim>` lines) - author them so downstream drift is measurable' });
+    }
+  }
+
   // HARDENING: spine continuity — the lifecycle spine may not skip a column.
   // INTAKE is exempt: each intake is its own queue ticket and need not grow a
   // full chain (follow-on intakes attach their TK under an existing EP and link
@@ -2574,7 +3250,12 @@ async function regressCommand(cfg, iState, slug) {
   for (const e of unique) {
     process.stdout.write(`  → [${e.key}|${e.kind}] ${e.cmd.slice(0, 80)} ... `);
     try {
-      execSync(e.cmd, { encoding: 'utf-8', timeout: 600000, stdio: 'pipe' });
+      // maxBuffer: execSync's 1MB default KILLS the child once its output
+      // exceeds the pipe cap — VC-002's eight integration suites emit ~3MB per
+      // run, so the wall murdered a green command every time and reported the
+      // corpse as a test failure (socket hang up / Cannot find module noise).
+      // Diagnosed 2026-08-30 during the earc-wsm final regression.
+      execSync(e.cmd, { encoding: 'utf-8', timeout: 600000, stdio: 'pipe', maxBuffer: 64 * 1024 * 1024 });
       console.log('✅');
       passed++;
     } catch (err) {
@@ -2894,7 +3575,8 @@ async function findNextTask(cfg, iState, slug) {
 
   const links = boardLinks(cfg, slug);   // every output below carries these
   const tasks = await readBoard(cfg);
-  const nonAR = tasks.filter(t => sddType(t.title) !== 'AR');
+  // spec: TK-064 / VC-902
+  const nonAR = shippedRows(tasks).filter(t => sddType(t.title) !== 'AR');
   const total = nonAR.length;
   const done = nonAR.filter(t => t.isDone).length;
 
@@ -3046,6 +3728,45 @@ async function findNextTask(cfg, iState, slug) {
         return;
       }
     }
+    // ── HARDENING (owner concept 2026-09-02) ────────────────────────────────
+    // "After 100% validation we assess what components or patterns/conventions
+    //  are centralized and can never be broken, and then write gates/scans that
+    //  protect certain file directories to enforce them." Validation proves the
+    //  work landed once; hardening makes it stay landed. The board cannot read
+    //  complete until a hardening manifest exists (--harden scaffolds it from the
+    //  AR-cited surface), every invariant binds protects[] -> a guard test that
+    //  names it and scans a protected path, every touched directory is protected
+    //  or waived BY NAME, and every guard ran green at THIS board state.
+    {
+      const hs = loadState()?.initiatives?.[slug] || {};
+      if (!hs.hardeningManifest || !fs.existsSync(path.join(findGitRoot(), hs.hardeningManifest))) {
+        process.stdout.write(JSON.stringify({
+          status: 'hardening-pending',
+          links, done, total, pct: 100,
+          instruction: 'All tasks Done, regression green, retro filed. Before close-out, HARDEN: run --harden to assess the surface this board touched (every AR-cited file, grouped by directory, with production-importer counts and the tests that already mention it). Then declare in the scaffolded manifest every centralized component, pattern or convention this initiative established or relies on as an invariant (HG-NNN): the directories it protects, the statement of what can never be broken, a guard test that names HG-NNN and scans those paths, the exact guardCommand, the source item, and the redProof (the mutation you made that turned the guard red). Waive untouched-by-invariant directories BY NAME with a why. Then --harden-check.',
+          action: 'node loop.mjs --harden',
+        }, null, 2));
+        return;
+      }
+      const h = hs.hardening;
+      let manifestMtime = 0;
+      try { manifestMtime = fs.statSync(path.join(findGitRoot(), hs.hardeningManifest)).mtimeMs; } catch { /* reported below */ }
+      const stale = !h || !h.pass || h.boardDone !== done || h.boardTotal !== total || (h.checkedAt && manifestMtime > Date.parse(h.checkedAt));
+      if (stale) {
+        process.stdout.write(JSON.stringify({
+          status: 'hardening-unverified',
+          links, done, total, pct: 100,
+          manifest: hs.hardeningManifest,
+          lastCheck: h || null,
+          reason: !h ? 'The hardening manifest has never been verified.'
+            : !h.pass ? 'The last hardening check FAILED - fix the manifest/guards and re-run.'
+            : 'The manifest or the board changed since the last passing check - re-run it.',
+          instruction: 'Verify the hardening manifest and run every guard green at the current board state, then re-run --next.',
+          action: 'node loop.mjs --harden-check',
+        }, null, 2));
+        return;
+      }
+    }
     // Next Steps page gate — DONE mode generates a close-out page from the
     // next-steps-uat template. The loop is NOT "complete" until that page exists
     // AND matches the template contract. Three outcomes:
@@ -3076,6 +3797,32 @@ async function findNextTask(cfg, iState, slug) {
           action: `node loop.mjs --verify-page ${nextStepsSlug} --kind next-steps`,
         }, null, 2));
         return;
+      }
+    }
+    // ── PROTOCOL GRADUATION (owner concept 2026-08-28) ──────────────────────
+    // Ephemeral gates must not die silently with the board. Every protocol in
+    // the initiative's manifest needs an explicit disposition before complete:
+    //   graduate - promoted into the permanent guard wall (long-lived
+    //              maintenance gate for future contributions);
+    //   retire   - construction scaffolding, consciously removed;
+    //   absorb   - superseded by another graduated gate (name it).
+    if (iState.protocolManifest) {
+      try {
+        const manifestAbs = path.join(findGitRoot(), iState.protocolManifest);
+        const man = JSON.parse(fs.readFileSync(manifestAbs, 'utf8'));
+        const undisp = (man.protocols || []).filter(pr => !pr.disposition || !/^(graduate|retire|absorb)\b/.test(pr.disposition));
+        if (undisp.length > 0) {
+          process.stdout.write(JSON.stringify({
+            status: 'protocols-undispositioned',
+            links,
+            manifest: iState.protocolManifest,
+            undispositioned: undisp.map(pr => pr.id),
+            instruction: 'The board cannot complete while ephemeral protocols lack a graduation decision. For each listed protocol set "disposition": "graduate: <where it now lives permanently>" | "retire: <why construction-only>" | "absorb: <which graduated gate covers it>", then re-run --next.',
+          }, null, 2));
+          return;
+        }
+      } catch (e) {
+        console.error('[protocol-graduation] manifest unreadable:', e.message);
       }
     }
     process.stdout.write(JSON.stringify({
@@ -3137,6 +3884,28 @@ async function findNextTask(cfg, iState, slug) {
       ? { broken: true, parent_uuid: a.broken, fix: 'parent_uuid does not resolve — repair the chain before working this item' }
       : { type: sddType(a.title), key: sddKey(a.title), uuid: a.id, title: a.title, content: a.content });
   }
+  // PREFLIGHT: refuse to hand out a task whose validation command cannot run.
+  // Costs milliseconds and would have saved 86.5 minutes on VC-010, whose command
+  // pointed at a deleted .probe/ scratch script. Fail here, loudly, not after an
+  // agent has burned its whole ceiling on an unsatisfiable contract.
+  const nextCmds = extractValidationCommands(next.content || '');
+  const cmdIssues = [];
+  for (const c of nextCmds) {
+    const v = verifyCommandRunnable(c.cmd, findGitRoot());
+    if (!v.ok) cmdIssues.push({ command: c.cmd, kind: c.kind, issues: v.issues });
+  }
+  if (cmdIssues.length) {
+    console.error(`✗ PREFLIGHT FAIL — ${sddKey(next.title)} has a validation command that cannot run:`);
+    for (const ci of cmdIssues) {
+      console.error(`  · ${ci.command}`);
+      for (const i of ci.issues) console.error(`      ${i}`);
+    }
+    console.error('  A validation command is the CONTRACT for this criterion. Point it at a COMMITTED test');
+    console.error('  (tests/e2e/specs/*.spec.ts, src/**/__tests__/*.test.ts, or an npm gate script), then re-run.');
+    process.stdout.write(JSON.stringify({ status: 'preflight-failed', key: sddKey(next.title), taskId: next.id, cmdIssues, links }, null, 2));
+    process.exit(1);
+  }
+
   process.stdout.write(JSON.stringify({
     status: 'next',
     links,
@@ -3262,7 +4031,10 @@ async function advanceTask(cfg, iState, slug) {
       process.exit(1);
     }
     const dashIssues = [];
-    if (!/<h1[^>]*>/.test(pageHtml)) dashIssues.push('missing <h1> title');
+    // NO in-body <h1> — the page shell already renders the title (owner ruling
+    // 2026-08-31, see TEMPLATE_SPECS.dashboard + templates/dashboard.html). This
+    // live gate used to REQUIRE one, contradicting the template gate above; the
+    // ruling wins. Tolerated when present on pre-ruling dashboards, never required.
     // Research Summary & Hypothesis — human-written narrative section (SKILL.md
     // § Dashboard Page Template, SECTION 2). Gates the stakeholder-readable story
     // of intake + research: Core Problem, Key Research Findings, Hypothesis/Approach.
@@ -3709,9 +4481,43 @@ async function advanceTask(cfg, iState, slug) {
   //   validation_command_data: <cmd>   — data model / functional state
   // A typed command implies the kind, so declared kinds and typed commands
   // stay consistent automatically. No command, no advance; any command fails,
+  // ── EPHEMERAL PROTOCOL GATES (owner concept 2026-08-28) ────────────────────
+  // When the initiative declares a protocolSuite (a runnable gate suite bound to
+  // the code files this initiative touches), it runs before EVERY advance - the
+  // principles are enforced during construction, not just validated at the end.
+  if (iState.protocolSuite) {
+    process.stdout.write(`\n→ Ephemeral protocol gates: ${iState.protocolSuite}\n`);
+    try {
+      execSync(iState.protocolSuite, { stdio: 'pipe', timeout: 600000, cwd: findGitRoot(), maxBuffer: 64 * 1024 * 1024 });
+      process.stdout.write('  ✅ protocol gates green\n');
+    } catch (e) {
+      console.error('✗ GATE FAIL — ephemeral protocol gates RED. The initiative\'s own');
+      console.error('  principles are violated by the current tree; no item advances until');
+      console.error('  the protocol suite is green again.');
+      console.error(String(e.stdout || e.message).split('\n').filter(l => /×|→|FAIL/.test(l)).slice(0, 8).join('\n'));
+      process.exit(1);
+    }
+  }
+
   // no advance. Descriptions of testing are not testing.
+  // spec: TK-052 — captured validation-run records (persisted .sdd-runs logs);
+  // declared here so the AR scaffold below can cite them as test-run artifacts.
+  const capturedRuns = [];
   {
     const cmds = extractValidationCommands(task_check?.content);
+    // spec: TK-047 | initiative: context-ledger | artifact: VC-047
+    // Say out loud what the provenance gate refused. A mention outside the
+    // leading front-matter block is never executed, even when the text names a
+    // real on-disk script that isRunnableCommand would wave through — board
+    // bodies are member-writable and embedded artifacts quote their own
+    // scripts verbatim (AR-027 / INT-040).
+    const refused = refusedValidationMentions(task_check?.content);
+    for (const r of refused) {
+      process.stdout.write(`  ⛔ REFUSED (front-matter provenance gate): validation_command mention outside front matter is never executed: "${r}"\n`);
+    }
+    if (cmds.length === 0 && task_check && !['VA','VC'].includes(sddType(task_check.title))) {
+      process.stdout.write(`  → no validation command declared in front matter — nothing to execute\n`);
+    }
     if (cmds.length === 0 && task_check && ['VA','VC'].includes(sddType(task_check.title))) {
       console.error('✗ GATE FAIL — VA task has no validation command front matter.');
       console.error('');
@@ -3726,13 +4532,74 @@ async function advanceTask(cfg, iState, slug) {
       console.error('  EXECUTED here individually and each must exit 0.');
       process.exit(1);
     }
+    const vcOutputs = [];
+    // spec: TK-051 — time each validation command, ledger its cost, warn when a
+    // command over 60s carries no cost_justification: line, and print a
+    // machine-readable SDD_TIMING marker so ralph-run can decompose the wall
+    // clock into worker / validation / gate minutes.
+    let validationMsTotal = 0;
+    // spec: TK-052 | initiative: context-ledger | artifact: VC-052
+    // spec: TK-005 | initiative: ari-runtime-hardening | artifact: VC-005
+    // AUTO-CAPTURE — a test run is an artifact, not trusted prose. Every
+    // validation command's stdout is persisted to
+    // .sdd-runs/<initiative>/<KEY>/<n>-<ISO-timestamp>-<cmd-slug>.log and cited
+    // into the AR scaffold as a test-run artifact with its sha256 — the
+    // hand-copied summary line stops being the only survivor of the run.
+    //
+    // TK-005 (INT-005 / origin TK-090) — the filename MUST include the ISO
+    // timestamp. Prior to this fix the path was <n>-<cmd-slug>.log, so a second
+    // run of the same VC (same n, same cmd) OVERWROTE the file the AR already
+    // cited: the recorded sha256 no longer matched the bytes on disk and
+    // --trace-audit reported a phantom "test-run log hash mismatch" for an
+    // artifact whose content had never changed. Adding the ISO timestamp
+    // matches how persistWorkerRun() has always written transcripts
+    // (.sdd-runs/<initiative>/<KEY>-<ts>.log — never collides). A cited
+    // capture path is now write-once: every re-run creates a NEW file, and
+    // the old file the AR points at is left untouched forever.
+    const captureRun = (cmd, kind, exitCode, out) => {
+      try {
+        const runKey = sddKey(task_check?.title) || advanceTaskId;
+        const n = capturedRuns.length + 1;
+        // spec: TK-005 — delegate the filename shape + write to capture-log.mjs
+        // so the ISO-timestamp segment (the fix that makes captures write-once)
+        // lives in one place and is unit-testable. Prior to TK-005 the write
+        // happened inline here and the filename was <n>-<cmd-slug>.log — a
+        // re-run of the same VC overwrote the file the AR already cited.
+        const rec = writeCaptureLog({
+          gitRoot: findGitRoot(),
+          initiative: slug,
+          runKey,
+          n,
+          cmd,
+          kind,
+          exitCode,
+          out,
+        });
+        capturedRuns.push(rec);
+        process.stdout.write(`  ⤷ captured: ${rec.logPath} (sha256 ${rec.sha256.slice(0, 12)}…, ${rec.size} bytes)\n`);
+        return rec;
+      } catch (ce) { process.stdout.write(`  ⚠ run capture failed: ${String(ce.message).slice(0, 80)}\n`); return null; }
+    };
     for (const c of cmds) {
       process.stdout.write(`\n→ Running validation_command${c.kind ? `_${c.kind}` : ''}: ${c.cmd}\n`);
+      const vcT0 = Date.now();
       try {
-        const vcOut = execSync(c.cmd, { encoding: 'utf-8', timeout: 600000 });
-        process.stdout.write(`  ✅ ${c.kind || 'general'} validation exited 0\n`);
+        const vcOut = execSync(c.cmd, { encoding: 'utf-8', timeout: 600000, maxBuffer: 64 * 1024 * 1024 });
+        const vcMs = Date.now() - vcT0;
+        validationMsTotal += vcMs;
+        vcOutputs.push(vcOut);
+        captureRun(c.cmd, c.kind, 0, vcOut);
+        process.stdout.write(`  ✅ ${c.kind || 'general'} validation exited 0 (${(vcMs / 1000).toFixed(1)}s)\n`);
+        try {
+          recordCommandCost(findGitRoot(), { key: sddKey(task_check.title) || advanceTaskId, cmd: c.cmd, seconds: vcMs / 1000, exitCode: 0 });
+        } catch { /* cost ledger is advisory */ }
+        const cw = costWarning({ seconds: vcMs / 1000, content: task_check.content });
+        if (cw) process.stdout.write(`  ⚠ ${cw}\n`);
         evidenceText = `[validation_command${c.kind ? `_${c.kind}` : ''}: ${c.cmd}]\nExit: 0\nOutput:\n${vcOut.slice(0, 1500)}\n\n${evidenceText}`;
       } catch (vcErr) {
+        validationMsTotal += Date.now() - vcT0;
+        captureRun(c.cmd, c.kind, typeof vcErr.status === 'number' ? vcErr.status : 1, `${vcErr.stdout || ''}\n${vcErr.stderr || ''}`);
+        process.stdout.write(`SDD_TIMING validation_ms=${validationMsTotal}\n`);
         const failLog = path.join(findGitRoot(), '.sdd-failures.log');
         const entry = `[${new Date().toISOString()}] ${advanceTaskId} — validation_command${c.kind ? `_${c.kind}` : ''} FAILED\nCommand: ${c.cmd}\nStdout: ${(vcErr.stdout || '').slice(0, 500)}\nStderr: ${(vcErr.stderr || '').slice(0, 500)}\n---\n`;
         fs.appendFileSync(failLog, entry, 'utf-8');
@@ -3743,6 +4610,103 @@ async function advanceTask(cfg, iState, slug) {
         console.error(`  Fix the failing command, then re-run --advance.`);
         process.exit(1);
       }
+    }
+    if (cmds.length > 0) process.stdout.write(`SDD_TIMING validation_ms=${validationMsTotal}\n`);
+
+    // ── STRUCTURAL vs ACCURACY BOUNDARY (INT-081 / TK-014 / VC-014) ───────────
+    // spec: TK-014 | initiative: ari-runtime-hardening | artifact: VC-014
+    // Every VC declares validation_tier: structural | accuracy (default: structural
+    // - the cheap cassette-backed lane is the default; the model lane is opt-in).
+    // Structural: referenced probe/spec files scan clean of live-model tokens
+    //   (@anthropic-ai/sdk, openai, api.anthropic.com host, ANTHROPIC_API_KEY env
+    //   read, ...). A structural probe that reaches for a live model is not
+    //   structural and is refused before the review gate runs.
+    // Accuracy: at least one recorded baseline artifact (tests/fixtures/golden-
+    //   traces/ or .sdd-runs/ cassette) must be referenced. Prose comparison is
+    //   not accuracy testing. Owner ruling 2026-09-03: this reclaims the 39% of
+    //   daily spend that was burning in an unmarked model-dependent lane.
+    if (cmds.length > 0 && task_check && ['VA','VC'].includes(sddType(task_check.title))) {
+      const sb = enforceStructuralBoundary({
+        gitRoot: findGitRoot(), content: task_check.content,
+        validationCommands: cmds, validationOutputs: vcOutputs,
+      });
+      process.stdout.write(`\n→ Structural-boundary gate (validation_tier: ${sb.tier}): ${sb.pass ? 'PASS' : `${sb.issues.length} issue(s)`}\n`);
+      for (const n of sb.notes) process.stdout.write(`  · ${n}\n`);
+      for (const i of sb.issues) process.stdout.write(`  ✗ ${i}\n`);
+      const boundarySummary = `[structural-boundary: ${sb.tier}] ${sb.pass ? 'PASS' : `${sb.issues.length} issue(s)`}` +
+        (sb.notes.length ? `; ${sb.notes.join('; ')}` : '') +
+        (sb.issues.length ? `\n${sb.issues.map(i => `  - ISSUE: ${i}`).join('\n')}` : '');
+      evidenceText = `${boundarySummary}\n\n${evidenceText}`;
+      if (!sb.pass) {
+        const failLog = path.join(findGitRoot(), '.sdd-failures.log');
+        const entry = `[${new Date().toISOString()}] ${task_check ? sddKey(task_check.title) : advanceTaskId} — structural-boundary REFUSED (tier: ${sb.tier})\n`
+          + sb.issues.map(i => `  ISSUE: ${i}`).join('\n')
+          + `\nFIX: for structural VCs, remove live-model imports/hosts/env-reads from the referenced probe file(s), or - if the VC really needs a live model - PATCH the front matter to \`validation_tier: accuracy\` and reference a recorded baseline artifact (tests/fixtures/golden-traces/... or .sdd-runs/...).\n---\n`;
+        fs.appendFileSync(failLog, entry, 'utf-8');
+        gateStop('structural-boundary', sb.issues.join(' | '));
+        console.error('\n✗ GATE FAIL — structural-boundary refused the validation lane.');
+        console.error(`  This VC declared validation_tier: ${sb.tier} (or defaulted to structural).`);
+        console.error('  Structural probes must be cassette-backed (no live model). Accuracy VCs');
+        console.error('  must diff against a recorded baseline. Fix the referenced file(s) OR');
+        console.error('  declare the accurate tier + attach a baseline. Full details logged to');
+        console.error(`  ${failLog}`);
+        process.exit(1);
+      }
+    }
+
+    // ── ANTI-RUBBER-STAMP GATE (owner concept 2026-09-02) ─────────────────────
+    // spec: TK-016 | initiative: context-ledger | artifact: VC-016
+    // A green validation command proves the guard passed, not that it CAN fail.
+    // reviewVC executes the VC's declared red proof (mutate -> must go red ->
+    // byte-restore -> green), parses every "<measured> (cap N)" readback for a cap
+    // that never engaged (<25%) or has no headroom (>95%), and scans the guard
+    // file for contract-only tests and mocks of the unit under test.
+    //   iState.reviewGate: 'off' | 'soft' (warn, record) | 'enforce' (block) - ENFORCE is the
+    //   default (owner ruling 2026-09-02: anti-rubber-stamping is standard operating procedure,
+    //   not a per-initiative opt-in). soft/off must be set explicitly via --review-gate.
+    const reviewMode = iState.reviewGate || 'enforce';
+    if (reviewMode !== 'off' && cmds.length > 0 && task_check && ['VA','VC'].includes(sddType(task_check.title))) {
+      process.stdout.write(`\n→ Anti-rubber-stamp review (${reviewMode}): red proof + engagement + guard anatomy + checklist integrity\n`);
+      const parent = v2ParentUuid(task_check.content) ? tasks_check.find(t => t.id === v2ParentUuid(task_check.content)) : null;
+      const rv = reviewVC({
+        gitRoot: findGitRoot(), content: task_check.content, evidence: evidenceText,
+        validationCommands: cmds, validationOutputs: vcOutputs,
+        citedFiles: citedPathsIn(parent?.content || ''), comments: await listComments(cfg, task_check.id), run: true,
+      });
+      for (const w of rv.warnings) process.stdout.write(`  ⚠ ${w}\n`);
+      for (const i of rv.issues) process.stdout.write(`  ${reviewMode === 'enforce' ? '✗' : '⚠'} ${i}\n`);
+      if (rv.metrics.redProof && typeof rv.metrics.redProof === 'object') for (const l of rv.metrics.redProof.log) process.stdout.write(`    ${l.split('\n')[0]}\n`);
+      const summary = [
+        `[review-gate: ${reviewMode}] ${rv.pass ? 'PASS' : `${rv.issues.length} issue(s)`}` +
+        `; red proof: ${typeof rv.metrics.redProof === 'object' ? (rv.metrics.redProof.pass ? 'executed, guard went red under mutation and green after restore' : 'FAILED') : rv.metrics.redProof}` +
+        `; engagement: ${rv.metrics.engagement.length ? rv.metrics.engagement.map(e => `${e.measured}/${e.cap}=${(e.ratio * 100).toFixed(0)}%`).join(', ') : 'no cap readbacks'}` +
+        `; guards: ${rv.metrics.guards.map(g => `${g.file.split('/').pop()} ${g.behavioral} behavioral/${g.contractOnly} contract-only`).join(', ') || 'none'}` +
+        `; checklist: ${typeof rv.metrics.checklist === 'object' ? rv.metrics.checklist.ledger.map(l => `#${l.index} ${l.verdict}${l.record ? ` (${l.strongMatched}/${l.strong} values reproduced)` : ''}`).join(', ') : rv.metrics.checklist}`,
+        ...rv.issues.map(i => `  - ISSUE: ${i}`),
+        ...rv.warnings.map(w => `  - warn: ${w}`),
+      ].join('\n');
+      evidenceText = `${summary}\n\n${evidenceText}`;
+      if (!rv.pass && reviewMode === 'enforce') {
+        // Same lane as the validation-command failure above: the runner only keeps the
+        // first 300 chars of --advance output, which is the validation transcript - so
+        // the worker would never see WHY the gate refused or how to satisfy it.
+        const failLog = path.join(findGitRoot(), '.sdd-failures.log');
+        const entry = `[${new Date().toISOString()}] ${task_check ? sddKey(task_check.title) : advanceTaskId} — review-gate REFUSED (enforce): a guard never seen red proves nothing\n`
+          + rv.issues.map(i => `  ISSUE: ${i}`).join('\n')
+          + `\nFIX: node .claude/skills/all-dai-sdd/loop.mjs --declare-red-proof ${advanceTaskId} --red-proof-command "node .claude/skills/all-dai-sdd/mutate.mjs <file-under-test> --find \\"<literal>\\" --replace \\"<broken literal>\\"" --red-proof-files "<file-under-test>"`
+          + `\n     then re-run the SAME evidence; the gate mutates, requires the validation command to FAIL, byte-restores, re-runs green. Cap readbacks must show the cap engaged (over-cap input on the same line) or pass --engagement-waiver "<why>".\n---\n`;
+        fs.appendFileSync(failLog, entry, 'utf-8');
+        gateStop('review-gate', rv.issues.join(' | '));
+        console.error('\n✗ GATE FAIL — anti-rubber-stamp review found the validation vacuous or unproven.');
+        console.error('  A guard that has never been seen red proves nothing. Fix the items above');
+        console.error('  (declare red_proof_command + red_proof_files, add a fixture that crosses the');
+        console.error('  cap, or replace contract-only assertions with a behavioral one), then re-run.');
+        console.error(`  Declare the red proof with: node .claude/skills/all-dai-sdd/loop.mjs --declare-red-proof ${advanceTaskId} \\`);
+        console.error('    --red-proof-command "node .claude/skills/all-dai-sdd/mutate.mjs <file-under-test> --find \\"<literal>\\" --replace \\"<broken literal>\\"" \\');
+        console.error('    --red-proof-files "<file-under-test>"   (the mutation MUST make the validation command fail; it is byte-restored after)');
+        process.exit(1);
+      }
+      if (rv.pass) process.stdout.write('  ✅ review gate clean\n');
     }
   }
 
@@ -3825,11 +4789,15 @@ async function advanceTask(cfg, iState, slug) {
       }
     }
     if (type === 'AR') {
-      const arV = verifyV2Artifact(task, findGitRoot());
+      // spec: TK-022 · VC-022 | initiative: ari-runtime-hardening —
+      // pass slug so the decorator gate rejects cross-initiative false positives.
+      const arV = verifyV2Artifact(task, findGitRoot(), slug);
       if (!arV.pass) {
         console.error(`✗ GATE FAIL — ${key} citations incomplete:`);
         arV.issues.forEach(i => console.error(`  · ${i}`));
-        console.error('  code → cited files exist + carry the VC decorator; media → sha256 metadata; report → resolvable links.');
+        console.error('  code → cited files exist + carry the VC decorator; test-run → command+exit+counts+hashed .sdd-runs log;');
+        console.error('  log → path+sha256+size+command; page → /pages/ URL resolving 200; dataset → id+row count+readback query;');
+        console.error('  media → sha256+size+immutable copy (.sdd-runs or uploaded URL); report → resolvable links.');
         gateStop(`${key} citations incomplete`, arV.issues.map(i => `  · ${i}`).join('\n'));
         if (!preflightMode) process.exit(1);
       }
@@ -3908,6 +4876,24 @@ async function advanceTask(cfg, iState, slug) {
   // the gate record (comment attachments) and flow into the AR scaffold below.
   const advUploaded = await uploadAttachments(cfg, iState, attachPaths);
 
+  // spec: TK-052 | initiative: context-ledger | artifact: VC-052
+  // Per-advance IMMUTABLE media folder: copy every attached asset into
+  // .sdd-runs/<initiative>/<KEY>/ before its sha256 becomes the AR's record.
+  // Scratch paths (test-results/) get rewritten by later gate re-runs, so the
+  // recorded hash rots (AR-026: 3a9818ab…/53750B recorded, faa111da…/53676B on
+  // disk). The .sdd-runs copy is never rewritten — the hash reproduces forever.
+  for (const u of advUploaded) {
+    try {
+      const mediaDir = path.join(findGitRoot(), '.sdd-runs', slug, key || task.id);
+      fs.mkdirSync(mediaDir, { recursive: true });
+      const dest = path.join(mediaDir, u.filename);
+      if (!fs.existsSync(dest)) fs.copyFileSync(u.path, dest);
+      u.immutablePath = ['.sdd-runs', slug, key || task.id, u.filename].join('/');
+      u.sha256 = crypto.createHash('sha256').update(fs.readFileSync(dest)).digest('hex');
+      u.size = fs.statSync(dest).size;
+    } catch { /* upload URL remains the durable copy */ }
+  }
+
   const ts = new Date().toISOString();
   // Efficiency telemetry rides the completion record: rejections-before-pass and
   // wall-time from first serve — the per-task cost signal correctness gates never
@@ -3927,7 +4913,7 @@ async function advanceTask(cfg, iState, slug) {
     await createArtifact(cfg, task, tasks, advUploaded);
   }
   if (cfg.schema === 2 && type === 'VC') {
-    await createArtifactV2(cfg, task, tasks, advUploaded);
+    await createArtifactV2(cfg, task, tasks, advUploaded, capturedRuns, iState);
   }
 
   if (cfg.schema === 2) {
@@ -3987,7 +4973,8 @@ async function advanceTask(cfg, iState, slug) {
 
   // Print updated progress
   const updated = await readBoard(cfg);
-  const nonAR = updated.filter(t => sddType(t.title) !== 'AR');
+  // spec: TK-064 / VC-902 - a fixture is not shipped work; it inflated the denominator.
+  const nonAR = shippedRows(updated).filter(t => sddType(t.title) !== 'AR');
   const done = nonAR.filter(t => t.isDone).length;
   const total = nonAR.length;
   console.log(`   Progress: ${done}/${total} (${Math.round(done/total*100)}%)`);
@@ -3998,6 +4985,242 @@ async function advanceTask(cfg, iState, slug) {
 /** --retro: file the structured agent retrospective as a typed intake item.
  *  The retro is the transition between "all tasks done + regression green" and
  *  "complete" — friction data becomes tracked work instead of evaporating. */
+// ── Hardening: --harden (assess + scaffold) and --harden-check (verify + run) ───
+// spec: owner concept 2026-09-02 - see hardening.mjs for the shared verifier.
+function arCitedFiles(board) {
+  const files = new Set();
+  for (const t of board) {
+    if (sddType(t.title) !== 'AR') continue;
+    const c = t.content || '';
+    if (!parseArtifactTypes(c).includes('code')) continue; // spec: TK-052 — artifact_type is a list now
+    for (const m of c.matchAll(/<code[^>]*>([^<]+)<\/code>/g)) {
+      const p = m[1].trim();
+      if (p.includes('\n')) continue;
+      if (!/^(src|tests|prisma|scripts|packages|apps)[\\/]/.test(p)) continue;
+      files.add(p.replace(/\\/g, '/').replace(/:\d+(-\d+)?$/, ''));
+    }
+  }
+  return [...files].sort();
+}
+
+function hardeningManifestPath(slug) { return `specs/${slug}/hardening.manifest.json`; }
+
+// ── --review <id>: standalone anti-rubber-stamp review of one VC ─────────────
+// Runs the VC's validation commands (to collect readbacks), then reviewVC with the
+// red proof executed. Exit 1 on issues so a supervisor can run it in a sweep. Does
+// not touch board status.
+async function reviewCommand(cfg, iState, slug) {
+  const gitRoot = findGitRoot();
+  const board = await readBoard(cfg);
+  const task = board.find(t => t.id === reviewTaskId) || board.find(t => sddKey(t.title) === reviewTaskId);
+  if (!task) { console.error(`✗ Task "${reviewTaskId}" not found.`); process.exit(1); }
+  const cmds = extractValidationCommands(task.content);
+  const outputs = [];
+  const results = [];
+  for (const c of cmds) {
+    try {
+      const out = execSync(c.cmd, { encoding: 'utf-8', timeout: 600000, maxBuffer: 64 * 1024 * 1024, cwd: gitRoot, stdio: ['ignore', 'pipe', 'pipe'] });
+      outputs.push(out); results.push({ cmd: c.cmd, exit: 0 });
+    } catch (e) {
+      outputs.push(`${e.stdout || ''}\n${e.stderr || ''}`); results.push({ cmd: c.cmd, exit: typeof e.status === 'number' ? e.status : 1 });
+    }
+  }
+  const parent = v2ParentUuid(task.content) ? board.find(t => t.id === v2ParentUuid(task.content)) : null;
+  const rv = reviewVC({
+    gitRoot, content: task.content, evidence: '', validationCommands: cmds, validationOutputs: outputs,
+    citedFiles: citedPathsIn(parent?.content || ''), comments: await listComments(cfg, task.id), run: !hardenNoRun, verifyGreenFirst: false,
+  });
+  console.log(JSON.stringify({
+    task: sddKey(task.title), id: task.id, status: task.status, mode: iState.reviewGate || 'enforce',
+    validation: results, pass: rv.pass, issues: rv.issues, warnings: rv.warnings, metrics: rv.metrics,
+    guardFiles: guardFilesFromCommands(cmds), links: boardLinks(cfg, slug),
+  }, null, 2));
+  if (!rv.pass) process.exit(1);
+}
+
+// --declare-red-proof: the worker's way to satisfy the anti-rubber-stamp gate without
+// hand-editing board HTML. Inserts red_proof_command / red_proof_files (+ optional
+// engagement_waiver) after the VC's validation_command line, inside the same
+// <pre><code> front-matter block, so parseReviewFrontMatter finds them at --advance.
+// The mutation is validated up front: every declared file must exist, and the command
+// must be a mutate.mjs call or an explicit script - a needle that is absent from the
+// file fails here rather than at the gate.
+async function declareRedProofCommand(cfg, slug) {
+  const gitRoot = findGitRoot();
+  if (!redProofCommandArg || !redProofFilesArg) { console.error('✗ --declare-red-proof needs --red-proof-command "..." and --red-proof-files "a.ts,b.ts"'); process.exit(1); }
+  const files = redProofFilesArg.split(',').map(f => f.trim()).filter(Boolean);
+  const missing = files.filter(f => !fs.existsSync(path.join(gitRoot, f)));
+  if (missing.length) { console.error(`✗ red_proof_files not on disk: ${missing.join(', ')}`); process.exit(1); }
+  const mm = redProofCommandArg.match(/mutate\.mjs\s+(\S+)\s+--find\s+"([^"]+)"/);
+  if (mm) {
+    const target = path.join(gitRoot, mm[1]);
+    if (!fs.existsSync(target)) { console.error(`✗ mutate target not on disk: ${mm[1]}`); process.exit(1); }
+    if (!fs.readFileSync(target, 'latin1').includes(mm[2])) { console.error(`✗ mutate needle not found in ${mm[1]}: "${mm[2]}" - a no-op mutation cannot prove anything`); process.exit(1); }
+    if (!files.includes(mm[1])) { console.error(`✗ mutate target ${mm[1]} must be listed in --red-proof-files so the gate snapshots and restores it`); process.exit(1); }
+  }
+  const board = await readBoard(cfg);
+  const task = board.find(t => t.id === declareRedProofId) || board.find(t => sddKey(t.title) === declareRedProofId);
+  if (!task) { console.error(`✗ Task "${declareRedProofId}" not found.`); process.exit(1); }
+  const esc = (x) => x.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  let content = task.content;
+  // Re-declaring replaces the previous lines (a worker iterating on its mutation).
+  content = content.replace(/\n?(?:red_proof_command|red_proof_files|engagement_waiver):[^\n<]*/g, '');
+  const m = content.match(/(validation_command(?:_[a-z]+)?:[^\n<]*)(\n?)(<\/code><\/pre>)/);
+  if (!m) { console.error('✗ validation_command block not found in the task front matter'); process.exit(1); }
+  const lines = `\nred_proof_command: ${esc(redProofCommandArg)}\nred_proof_files: ${esc(files.join(','))}` + (engagementWaiverArg ? `\nengagement_waiver: ${esc(engagementWaiverArg)}` : '') + '\n';
+  content = content.replace(m[0], `${m[1]}${lines}${m[3]}`);
+  await api('PATCH', `/api/v2/dataspheres/${cfg.dsId}/tasks/${task.id}`, { content });
+  console.log(JSON.stringify({ task: sddKey(task.title), id: task.id, red_proof_command: redProofCommandArg, red_proof_files: files, engagement_waiver: engagementWaiverArg || null, links: boardLinks(cfg, slug) }));
+}
+
+// spec: TK-051 — one comment, id printed. This is the runner's lane for posting
+// the structured slow-task record onto the board item it describes.
+async function postCommentCommand(cfg) {
+  if (!postCommentText) { console.error('✗ --post-comment needs --comment-text "..."'); process.exit(1); }
+  const board = await readBoard(cfg);
+  const task = board.find(t => t.id === postCommentTaskId) || board.find(t => sddKey(t.title) === postCommentTaskId);
+  if (!task) { console.error(`✗ Task "${postCommentTaskId}" not found.`); process.exit(1); }
+  const r = await api('POST', `/api/v2/dataspheres/${cfg.dsId}/tasks/${task.id}/comments`, {
+    content: `[all-dai-sdd-system-message]\n\n${postCommentText}`,
+  });
+  const commentId = r?.comment?.id || r?.id || null;
+  console.log(JSON.stringify({ posted: true, task: sddKey(task.title) || task.id, taskId: task.id, commentId }));
+}
+
+// spec: TK-051 — per-VC command-cost scan: EXECUTES each declared validation
+// command with a cap and prints measured seconds, so an expensive command is
+// visible before it is declared (and a >60s command without cost_justification:
+// is called out here and at --advance).
+async function scanCommandCostsCommand(cfg) {
+  const gitRoot = findGitRoot();
+  const board = await readBoard(cfg);
+  let items = board.filter(t => ['VA', 'VC'].includes(sddType(t.title)));
+  if (scanVcFilter) items = items.filter(t => scanVcFilter.includes(sddKey(t.title)));
+  process.stdout.write(`→ command-cost scan: ${items.length} item(s), cap ${scanCapS}s per command\n`);
+  const rows = [];
+  let ledgerPath = '.sdd-runs/command-costs.json';
+  for (const t of items) {
+    for (const c of extractValidationCommands(t.content)) {
+      const t0 = Date.now();
+      let exitCode = 0, note = '';
+      try {
+        execSync(c.cmd, { stdio: 'pipe', timeout: scanCapS * 1000, maxBuffer: 64 * 1024 * 1024, cwd: gitRoot });
+      } catch (e) {
+        exitCode = typeof e.status === 'number' && e.status !== null ? e.status : 1;
+        if (e.signal || /ETIMEDOUT/.test(String(e.message))) { note = `>cap ${scanCapS}s`; exitCode = -1; }
+      }
+      const seconds = Math.round(((Date.now() - t0) / 1000) * 10) / 10;
+      ledgerPath = recordCommandCost(gitRoot, { key: sddKey(t.title) || t.id, cmd: c.cmd, seconds, exitCode });
+      const warn = costWarning({ seconds, content: t.content });
+      rows.push({ key: sddKey(t.title) || t.id, kind: c.kind || 'general', seconds, exitCode, note, unjustified: !!warn, cmd: c.cmd });
+      process.stdout.write(`  ${(sddKey(t.title) || t.id).padEnd(8)} ${String(seconds).padStart(7)}s  exit=${exitCode}${note ? '  ' + note : ''}${warn ? '  ⚠ UNJUSTIFIED >60s' : ''}  ${c.cmd.slice(0, 100)}\n`);
+    }
+  }
+  console.log(JSON.stringify({
+    scanned: rows.length,
+    over60: rows.filter(r => r.seconds > 60).length,
+    unjustified: rows.filter(r => r.unjustified).length,
+    ledger: ledgerPath,
+    rows,
+  }, null, 2));
+}
+
+function reviewGateCommand(slug) {
+  if (!['off', 'soft', 'enforce'].includes(reviewGateMode)) { console.error('✗ --review-gate takes off | soft | enforce'); process.exit(1); }
+  const state = loadState();
+  if (!state?.initiatives?.[slug]) { console.error(`✗ initiative ${slug} not in .sdd-state.json`); process.exit(1); }
+  state.initiatives[slug].reviewGate = reviewGateMode;
+  saveState(state);
+  console.log(JSON.stringify({ initiative: slug, reviewGate: reviewGateMode }));
+}
+
+async function hardenCommand(cfg, iState, slug) {
+  const gitRoot = findGitRoot();
+  const board = await readBoard(cfg);
+  const cited = arCitedFiles(board);
+  const repoFiles = listRepoFiles(gitRoot);
+  const surface = assessSurface(gitRoot, cited, { repoFiles });
+  const rel = iState.hardeningManifest || hardeningManifestPath(slug);
+  const abs = path.join(gitRoot, rel);
+  let manifest;
+  let created = false;
+  if (fs.existsSync(abs)) {
+    manifest = JSON.parse(fs.readFileSync(abs, 'utf-8'));
+    // Re-assessment refreshes the surface only; declared invariants/waivers are kept.
+    manifest.surface = surface.map(s => ({ dir: s.dir, files: s.files, existingGuards: s.existingGuards, unguarded: s.unguarded }));
+    manifest.assessedAt = new Date().toISOString();
+  } else {
+    const template = loadTemplate('hardening.manifest.json');
+    manifest = template ? JSON.parse(template) : { invariants: [], waived: [] };
+    manifest.initiative = slug;
+    manifest.assessedAt = new Date().toISOString();
+    manifest.surface = surface.map(s => ({ dir: s.dir, files: s.files, existingGuards: s.existingGuards, unguarded: s.unguarded }));
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    created = true;
+  }
+  fs.writeFileSync(abs, JSON.stringify(manifest, null, 2) + '\n', 'utf-8');
+  const state = loadState();
+  if (state?.initiatives?.[slug]) {
+    state.initiatives[slug].hardeningManifest = rel;
+    // Any re-assessment invalidates the last check - --next will demand a fresh one.
+    if (state.initiatives[slug].hardening) state.initiatives[slug].hardening.pass = false;
+    saveState(state);
+  }
+  const centralized = surface.flatMap(s => s.files.filter(f => f.centralized).map(f => `${f.file} (${f.importers} importers)`));
+  const unguarded = surface.flatMap(s => s.unguarded);
+  console.log(JSON.stringify({
+    assessed: true, created, manifest: rel,
+    citedFiles: cited.length,
+    directories: surface.map(s => ({ dir: s.dir, files: s.files.length, existingGuards: s.existingGuards.length, unguarded: s.unguarded.length })),
+    centralized,
+    unguarded,
+    instruction: [
+      `Declare the invariants in ${rel}. For EACH centralized component (importers >= 3), each pattern the board established (a helper every caller must route through, an ordering, a shape), and each convention (a header, a naming, a forbidden import): one invariants[] entry {id: HG-NNN, kind: component|pattern|convention, name, statement, protects: [dir globs], guard: <test file that contains the literal HG-NNN and scans the protected path>, guardCommand, source: VC-NNN, redProof: <the mutation you applied that made the guard fail>}.`,
+      `Prefer extending an EXISTING guard listed under existingGuards over writing a parallel one - one wall per concern.`,
+      `Every surface directory must be protected by some invariant or waived by name in waived[] with a why (>=30 chars).`,
+      `Then: node loop.mjs --harden-check --initiative ${slug}`,
+    ].join(' '),
+    links: boardLinks(cfg, slug),
+  }, null, 2));
+}
+
+async function hardenCheckCommand(cfg, iState, slug) {
+  const gitRoot = findGitRoot();
+  const rel = iState.hardeningManifest || hardeningManifestPath(slug);
+  const abs = path.join(gitRoot, rel);
+  if (!fs.existsSync(abs)) {
+    console.error(`✗ no hardening manifest at ${rel} - run: node loop.mjs --harden --initiative ${slug}`);
+    process.exit(1);
+  }
+  let manifest;
+  try { manifest = JSON.parse(fs.readFileSync(abs, 'utf-8')); } catch (e) {
+    console.error(`✗ ${rel} is not valid JSON: ${e.message}`); process.exit(1);
+  }
+  const board = await readBoard(cfg);
+  const done = board.filter(t => t.isDone).length;
+  const v = verifyHardeningManifest(gitRoot, manifest, { run: !hardenNoRun });
+  const state = loadState();
+  if (state?.initiatives?.[slug]) {
+    state.initiatives[slug].hardeningManifest = rel;
+    state.initiatives[slug].hardening = {
+      checkedAt: new Date().toISOString(), pass: v.pass && !hardenNoRun, structureOnly: hardenNoRun,
+      invariants: v.invariants, protectedDirs: v.protectedDirs,
+      guards: v.results.map(r => ({ id: r.id, pass: r.pass, ms: r.ms })),
+      boardDone: done, boardTotal: board.length,
+    };
+    saveState(state);
+  }
+  const out = { pass: v.pass, structureOnly: hardenNoRun, manifest: rel, invariants: v.invariants, protectedDirs: v.protectedDirs, guards: v.results.map(r => ({ id: r.id, pass: r.pass, ms: r.ms })), issues: v.issues, links: boardLinks(cfg, slug) };
+  if (!v.pass) {
+    console.error('✗ HARDENING GATE FAIL');
+    v.issues.forEach(i => console.error('  · ' + i));
+    console.log(JSON.stringify(out, null, 2));
+    process.exit(1);
+  }
+  if (hardenNoRun) out.note = 'Structure verified only - guards were NOT executed; --next requires a full run (drop --no-run).';
+  console.log(JSON.stringify(out, null, 2));
+}
+
 async function retroCommand(cfg, iState, slug) {
   const MARKERS = ['FAILED-TOOLS', 'GATE-REJECTIONS', 'DOCS', 'UNUSED-CONTEXT', 'IMPROVE'];
   const body = (retroBody || '').trim();
@@ -4031,10 +5254,24 @@ async function retroCommand(cfg, iState, slug) {
     try {
       const esc = s => (s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
       const num = parseInt(id.replace('INT-', ''), 10) || 1;
+      // Same collision the --intake path had: numbering an IN card from the INT
+      // ordinal reuses a key the v2 scaffold already minted for a chain root, which
+      // --trace-audit reports as a duplicate-key ghost. Number from the board instead.
+      let retroCardNum = num;
+      if (cfg.schema === 2) {
+        try {
+          const existingRetro = await readBoard(cfg);
+          retroCardNum = existingRetro.reduce((max, t) => {
+            const m = String(t.title || '').match(/^IN-(\d+)/);
+            return m ? Math.max(max, parseInt(m[1], 10)) : max;
+          }, 0) + 1;
+        } catch { /* fall back to the ordinal rather than losing the retro */ }
+      }
       const created = await api('POST', `/api/v2/dataspheres/${cfg.dsId}/tasks`, {
-        title: cfg.schema === 2 ? `IN-${pad3(num)} · Harness retro: ${slug}` : `${id} · [RETRO] ${slug}`,
+        title: cfg.schema === 2 ? `IN-${pad3(retroCardNum)} · Harness retro: ${slug}` : `${id} · [RETRO] ${slug}`,
         content: cfg.schema === 2
-          ? `<pre><code class="language-yaml">\ntype: IN\nintake_ref: ${id}\npriority: normal\nplan_mode_id: ${cfg.planModeId}\n</code></pre>\n<h2>Origin Prompt <!-- #origin --></h2>\n<blockquote><p>${esc(fullBody).replace(/\n/g, '</p><p>')}</p></blockquote>`
+          // spec: TK-061 / VC-061
+          ? `<pre><code class="language-yaml">\nspec_id: IN-${pad3(retroCardNum)}\ntype: IN\nintake_ref: ${id}\npriority: normal\nplan_mode_id: ${cfg.planModeId}\n</code></pre>\n<h2>Origin Prompt <!-- #origin --></h2>\n<blockquote><p>${esc(fullBody).replace(/\n/g, '</p><p>')}</p></blockquote>`
           : `<p><strong>Harness retro ${id}</strong></p><p>${esc(fullBody).replace(/\n/g, '</p><p>')}</p>`,
         statusGroupId: cfg.intakeGroupId,
         planModeId: cfg.planModeId,
@@ -4123,7 +5360,7 @@ async function runEvalsCommand() {
       const started = Date.now();
       let pass = false, detail = '';
       try {
-        execSync(c.command, { cwd: findGitRoot(), stdio: 'pipe', timeout: 600_000 });
+        execSync(c.command, { cwd: findGitRoot(), stdio: 'pipe', timeout: 600_000, maxBuffer: 64 * 1024 * 1024 });
         pass = true;
       } catch (err) {
         detail = (err.stdout?.toString() || err.message || '').split('\n').slice(-5).join('\n').slice(0, 400);
@@ -4227,6 +5464,61 @@ async function backfillArtifacts(cfg, iState, slug) {
 
 // ── Main loop ─────────────────────────────────────────────────────────────────
 async function main() {
+  // spec: TK-047 | initiative: context-ledger | artifact: VC-047
+  // Pure, offline fixture readback of the front-matter provenance gate — runs
+  // before any API-key requirement so probes can exercise the extraction path
+  // exactly as --advance does, against a board-item body on disk.
+  // spec: TK-052 | initiative: context-ledger | artifact: VC-052
+  // Pure, offline fixture readback of the AR citation gates + the
+  // artifact-completeness sweep — runs before any API-key requirement so the
+  // taxonomy gates are provable against a board-item body on disk, exactly as
+  // --trace-audit applies them to live DONE ARs.
+  if (verifyArtifactFile) {
+    const body = fs.readFileSync(verifyArtifactFile, 'utf-8');
+    const gitRoot = findGitRoot();
+    const declaredTypes = parseArtifactTypes(body);
+    // spec: TK-022 · VC-022 | initiative: ari-runtime-hardening —
+    // Derive the initiative slug for the initiative-aware decorator match:
+    //   1. --initiative <slug> override
+    //   2. reverse-map the AR body's plan_mode_id via .sdd-state.json
+    // If neither resolves, verifyV2Artifact falls back to legacy substring
+    // behaviour and this offline mode still runs (the fixture probes).
+    let offlineSlug = initiativeOverride || null;
+    if (!offlineSlug) {
+      const planId = body.match(/plan_mode_id:[ \t]*(\S+)/)?.[1] || null;
+      if (planId) {
+        try {
+          const st = loadState();
+          for (const [s, cfg] of Object.entries(st?.initiatives || {})) {
+            if (cfg?.planModeId === planId) { offlineSlug = s; break; }
+          }
+        } catch { /* offline state read is best-effort */ }
+      }
+    }
+    const gate = verifyV2Artifact({ content: body }, gitRoot, offlineSlug);
+    const produced = detectProducedKinds(body);
+    const completeness = completenessViolations(body).map(v => v.fix);
+    const pass = gate.pass && completeness.length === 0;
+    console.log(JSON.stringify({
+      file: verifyArtifactFile, declaredTypes, taxonomy: ARTIFACT_TYPES,
+      gate: { pass: gate.pass, issues: gate.issues },
+      producedKinds: Object.keys(produced),
+      completenessViolations: completeness,
+      pass,
+    }, null, 2));
+    process.exit(pass ? 0 : 1);
+  }
+  if (extractCommandsFile) {
+    const body = fs.readFileSync(extractCommandsFile, 'utf-8');
+    const extracted = extractValidationCommands(body);
+    const refused = refusedValidationMentions(body);
+    console.log(JSON.stringify({
+      extracted,
+      refused: refused.map(r => `REFUSED (front-matter provenance gate): validation_command mention outside front matter is never executed: "${r}"`),
+      report: extracted.length === 0 ? 'no validation command declared in front matter — nothing to execute' : null,
+    }, null, 2));
+    return;
+  }
   const env = loadEnv();
   const apiKey = env.DATASPHERES_API_KEY || process.env.DATASPHERES_API_KEY;
   if (!apiKey) {
@@ -4332,6 +5624,16 @@ async function main() {
     return;
   }
 
+  if (prioritizeKey !== null) {
+    await prioritizeCommand(cfg, slug);
+    return;
+  }
+
+  if (showPriorities) {
+    await prioritiesCommand(cfg, slug);
+    return;
+  }
+
   if (showIntakeStatus) {
     await intakeStatusCommand(cfg, slug);
     return;
@@ -4354,6 +5656,41 @@ async function main() {
 
   if (retroMode) {
     await retroCommand(cfg, iState, slug);
+    return;
+  }
+
+  if (hardenMode) {
+    await hardenCommand(cfg, iState, slug);
+    return;
+  }
+
+  if (hardenCheckMode) {
+    await hardenCheckCommand(cfg, iState, slug);
+    return;
+  }
+
+  if (reviewTaskId) {
+    await reviewCommand(cfg, iState, slug);
+    return;
+  }
+
+  if (reviewGateMode) {
+    reviewGateCommand(slug);
+    return;
+  }
+
+  if (postCommentTaskId) { // spec: TK-051
+    await postCommentCommand(cfg);
+    return;
+  }
+
+  if (scanCommandCosts) { // spec: TK-051
+    await scanCommandCostsCommand(cfg);
+    return;
+  }
+
+  if (declareRedProofId) {
+    await declareRedProofCommand(cfg, slug);
     return;
   }
 
@@ -4539,4 +5876,12 @@ async function main() {
   }
 }
 
-main().catch(console.error);
+// spec: TK-080 / VC-918 | initiative: context-ledger
+// ENTRY-POINT GUARD. This module used to call main() at import time, so merely
+// importing it STARTED A LOOP. On 2026-09-03 a probe imported it for one helper and
+// spawned a rogue worker against the live board with --dangerously-skip-permissions
+// and defaults nobody chose; only an unrelated `timeout 120` contained it. Run only
+// when this file IS the process entry point - the same guard claim-task.mjs and
+// typecheck-gate.mjs already use.
+const __isEntry = isProcessEntry(import.meta.url, process.argv[1]);
+if (__isEntry) main().catch(console.error);

@@ -63,3 +63,4 @@ node "c:/Users/facel/Projects/dataspheres-ai/.claude/skills/sdd-conductor/sdd-co
 `node sdd-conductor.mjs update` is the canonical way to pull the latest public skills into any project — it fetches directly from GitHub so it works on any machine, not just this one.
 
 Internal skills are only edited in `dataspheres-ai/.claude/skills/` and are never synced here.
+| trend-kits | The autonomous trend-to-kit loop run from Claude Code: hunt Google Trends, substantiate with research + vision verdicts, author, render locally, kit, gates, YouTube, ledger (owner 2026-10-19) | skills/trend-kits/SKILL.md |

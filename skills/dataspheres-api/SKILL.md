@@ -22,7 +22,11 @@ export $(grep -v '^#' ~/.dataspheres.env | xargs)
 | Env | `DATASPHERES_BASE_URL` | `DATASPHERES_API_KEY` |
 |-----|------------------------|----------------------|
 | Local dev | `http://localhost:5173` | `dsk_<REDACTED-set-in-~/.dataspheres.env>` |
-| Production | `https://dataspheres.ai` | *(user's production key)* |
+| Production | `https://dataspheres.ai` | *(user's production key, created at [dataspheres.ai/app/developers](https://dataspheres.ai/app/developers?tab=keys))* |
+
+**Get, rotate or replace a key:** [https://dataspheres.ai/app/developers](https://dataspheres.ai/app/developers?tab=keys). Sign in, open **API keys**, then **Create key**. Keys look like `dsk_...`. Put the key in `~/.dataspheres.env` (or the project `.env`), never in chat, and never print it.
+
+**`401 {"error":"Invalid API key"}`** means the key was revoked, expired or replaced; the request itself is fine. Do not retry with other keys. Tell the user: "Your Dataspheres API key isn't accepted any more. Create a new one at https://dataspheres.ai/app/developers?tab=keys, replace `DATASPHERES_API_KEY` in your `.env`, and tell me when it's done."
 
 The file `~/.dataspheres.env` is pre-configured for **local dev**. To target production, override:
 ```bash

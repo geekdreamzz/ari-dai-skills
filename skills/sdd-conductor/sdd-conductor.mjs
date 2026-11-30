@@ -54,6 +54,8 @@ import path from 'node:path';
 import os from 'node:os';
 import { execSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+// TK-028 — title-derived spec_id injection for the audit auto-fix
+import { deriveSpecIdFromTitle, injectSpecId, hasFrontMatterSpecId } from './spec-id-inject.mjs';
 
 const VERSION = '1.2.3';
 const STATE_FILE = '.sdd-state.json';
@@ -4368,10 +4370,14 @@ async function cmdAudit(fixMode = false) {
     const specId = extractSpecId(content) || t.title?.match(/^[A-Z]+-\d+/)?.[0] || t.id;
     const col = getColumnName(t).toLowerCase();
 
-    // 1. Front matter presence
-    if (!/spec_id:/.test(content)) {
-      violations.push({ taskId: t.id, specId, col, content,
-        issue: 'Missing front matter (no spec_id:)', fixable: false });
+    // 1. Front matter presence — spec_id must live INSIDE the yaml block;
+    // TK-028: a "spec_id:" substring in prose is a decoy, not front matter
+    if (!hasFrontMatterSpecId(content)) {
+      // TK-028: derive the key from the title so --fix can inject it
+      const titleKey = deriveSpecIdFromTitle(t.title);
+      violations.push({ taskId: t.id, specId, col, content, titleKey,
+        issue: `Missing front matter (no spec_id:)${titleKey ? ` → auto-fix: inject "spec_id: ${titleKey}"` : ''}`,
+        fixable: !!titleKey, fixType: 'spec-id' });
       continue; // no point checking refs without front matter
     }
 
@@ -4464,6 +4470,15 @@ async function cmdAudit(fixMode = false) {
           );
           if (content !== before) {
             info(`  Fixed ${specId}: ${v.field} "${v.raw}" → "${v.normalized}"`);
+            taskFixed.push(v);
+            fixedCount++;
+          }
+        } else if (v.fixType === 'spec-id' && v.titleKey) {
+          // TK-028: inject title-derived spec_id into the front-matter block (idempotent)
+          const injected = injectSpecId(content, v.titleKey);
+          if (injected && injected !== content) {
+            content = injected;
+            info(`  Fixed ${specId}: injected "spec_id: ${v.titleKey}" into front matter`);
             taskFixed.push(v);
             fixedCount++;
           }
