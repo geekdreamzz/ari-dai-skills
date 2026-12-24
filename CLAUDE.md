@@ -85,6 +85,12 @@ Research is a live conversation with web search enabled. Ari starts a thread, th
 
 ---
 
+### Weekly Sky
+
+Use the `weekly-sky` skill whenever a request mentions astrology, horoscopes, birth or natal charts, zodiac placements, transits, tarot or oracle cards. Start with `get_weekly_sky_guide` and keep the requested format. A mention alone does not request a card draw, a save, a send or a paid job.
+
+See `skills/weekly-sky/SKILL.md`.
+
 ### Newsletters — AI-Powered Publications
 
 Newsletters are recurring publications tied to a datasphere. The AI generates issues using `systemInstructions` as the editorial brief — it reads the datasphere's pages, tasks, and context to write the issue.
