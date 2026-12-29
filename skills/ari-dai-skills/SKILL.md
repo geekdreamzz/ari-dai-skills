@@ -129,6 +129,17 @@ curl -s -N -X POST "$DAI_BASE/api/v2/assistant/conversations/$CONV_ID/messages" 
 
 **Capacity gate:** 402 = insufficient capacity. **No ARI in GROUP with `aiDisabled`** unless content starts with `@ARI`.
 
+**To stop a reply that is being written in the app** (what the Stop button does; your own replies only):
+
+```bash
+curl -s -X POST "$DAI_BASE/api/v2/reality-engine/stream/stop" \
+  -H "Authorization: Bearer $DAI_API_KEY" -H "Content-Type: application/json" \
+  -d "{\"realityId\":\"$CONV_ID\"}"
+```
+
+`stopped: true` = it has stopped; `requested: true` = it stops within a few seconds if one is running. Without `realityId`, whichever reply
+is running. It does not reach a reply started with the call above, which has a stream of its own.
+
 ---
 
 ## 4. Poll for New Messages (without SSE)
