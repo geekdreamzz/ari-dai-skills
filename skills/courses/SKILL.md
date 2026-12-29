@@ -17,7 +17,7 @@ COURSE page (overview/syllabus)   →  /pages/:uri/:courseSlug
 ```
 
 All endpoints below are under `/api/v1/dataspheres/:uri/courses`. Identify items by id:
-- `coursePageId` — the COURSE page id (from `list courses` / create).
+- `coursePageId` — the COURSE page id (from `list_my_courses`, `list_courses` or create).
 - `moduleId` — a module folder id (from the course TOC).
 - `lessonPageId` — a lesson page id; a quiz is just a lesson.
 - `questionId` — a quiz question id (from **list quiz questions**).
@@ -42,6 +42,26 @@ B="$DATASPHERES_BASE_URL/api/v1/dataspheres/$DATASPHERES_DEFAULT_URI/courses"
 AUTH="Authorization: Bearer $DATASPHERES_API_KEY"
 JSON="Content-Type: application/json"
 ```
+
+---
+
+## 0. Find my courses
+
+When nobody named a datasphere, ask once. One call answers for all of them (tool `list_my_courses`, no input needed):
+
+```bash
+curl -s "$DATASPHERES_BASE_URL/api/v1/courses" -H "$AUTH" \
+  | jq '{running: [.courses[] | {title, status, datasphereName, role, _edit_url}],
+         taking:  [.learning[] | {title, enrollmentStatus, progressPercent, datasphereName, _url}], summary}'
+```
+
+- `courses` - what the person runs (MODERATOR or above in that datasphere). `status`, `limit` (200, at most 500) and `offset` apply here;
+  read on while `summary.hasMore` is true.
+- `learning` - what they are taking, with their progress and a link to go on. Always whole.
+- `summary.dataspheresNotChecked` counts dataspheres where their role is too low to list courses, and `summary.learningNotOpen` counts
+  enrollments whose course is closed to learners right now. Say so when either is above zero.
+
+Pass a course's `datasphereUri` and `id` (as `coursePageId`) to everything below. On screen this is **All my courses** (`/app/my/courses`).
 
 ---
 
